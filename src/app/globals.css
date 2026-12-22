@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+:root {
+  /* Modern Silk Atelier palette */
+  --bg-canvas: #FAF7F2;
+  --bg-surface: #F3EDE4;
+  --bg-elevated: #FFFFFF;
+  --border-warm: #E6DDD0;
+  --ink-primary: #1C1917;
+  --ink-muted: #78716C;
+  --accent-gold: #B45309;
+  --accent-gold-soft: #FEF3C7;
+
+  /* Backward-compatible aliases */
+  --bg: var(--bg-canvas);
+  --surface: var(--bg-elevated);
+  --ink: var(--ink-primary);
+  --muted: var(--ink-muted);
+  --line: var(--border-warm);
+  --accent: #9B2335;
+  --accent-soft: #F9EBED;
+  --gold: var(--accent-gold);
+  --ok: #059669;
+  --warn: #D97706;
+  --danger: #DC2626;
+}
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-cormorant-garamond), "Cormorant Garamond", ui-serif, Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tailoring stitch horizontal divider */
+.stitch-divider {
+  border-top: 1px dashed var(--border-warm);
+}
+
+/* Diagonal strike-through for out-of-stock size pills */
+.size-out-diagonal {
+  position: relative;
+  overflow: hidden;
+}
+.size-out-diagonal::after {
+  content: "";
+  position: absolute;
+  left: -10%;
+  top: 50%;
+  width: 120%;
+  height: 1.5px;
+  background: #94a3b8;
+  transform: rotate(-14deg);
+  pointer-events: none;
+}
+
+/* Subtle serrated / zig-zag paper ticket bottom edge */
+.receipt-serrated {
+  position: relative;
+}
+.receipt-serrated::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -10px;
+  height: 10px;
+  background:
+    linear-gradient(-45deg, transparent 7px, #ffffff 0) 0 0 / 14px 10px repeat-x,
+    linear-gradient(45deg, transparent 7px, #ffffff 0) 0 0 / 14px 10px repeat-x;
+  filter: drop-shadow(0 2px 1px rgba(28, 25, 23, 0.08));
+  pointer-events: none;
+}
+
+/* Subtle dotted drafting-mat background for A4 QR sticker preview */
+.drafting-mat {
+  background-color: #EFEAE0;
+  background-image: radial-gradient(#CFC5B4 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+@keyframes scan-sweep {
+  0%, 100% {
+    top: 14%;
+    opacity: 0.7;
+  }
+  50% {
+    top: 84%;
+    opacity: 1;
+  }
+}
+
+.animate-scan-sweep {
+  animation: scan-sweep 2.1s ease-in-out infinite;
+}
+
+/* Safe print styling for 80mm thermal and A5 receipts */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .receipt-paper,
+  .receipt-serrated {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .receipt-serrated::after {
+    display: none !important;
+  }
+}

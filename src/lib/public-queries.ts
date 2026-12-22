@@ -1,0 +1,435 @@
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import type {
+  PublicGroupInfo,
+  PublicQrScanResponse,
+  PublicReceiptResponse,
+  PublicShopInfo,
+  PublicVariantCard,
+  PublicVariantResponse,
+  QrTagStatus,
+  SizeAvailability,
+} from "@/types/database";
+
+interface RawVariantRow {
+  id: string;
+  group_id: string;
+  color_label: string;
+  image_urls: string[];
+  retail_price: number;
+  fabric_override: string | null;
+  dress_items: Array<{ id: string; size_code: string; status: string }>;
+}
+
+interface RawGroupRow {
+  id: string;
+  shop_id: string;
+  group_code: string;
+  title: string;
+  category: string | null;
+  fabric_note: string | null;
+  base_price: number;
+}
+
+interface RawShopRow {
+  id: string;
+  shop_code: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  show_public_prices: boolean;
+  billing_mode: "simple_receipt" | "tax_invoice";
+  gstin: string | null;
+}
+
+function buildSizeAvailability(items: Array<{ size_code: string; status: string }>): {
+  sizes: SizeAvailability[];
+  availableCount: number;
+} {
+  const map = new Map<string, { available: number; total: number }>();
+  let availableCount = 0;
+
+  for (const item of items) {
+    const key = (item.size_code || "FREE").toUpperCase();
+    const cur = map.get(key) ?? { available: 0, total: 0 };
+    cur.total += 1;
+    if (item.status === "available") {
+      cur.available += 1;
+      availableCount += 1;
+    }
+    map.set(key, cur);
+  }
+
+  const sizeOrder = ["XS", "S", "M", "L", "XL", "XXL", "3XL", "FREE"];
+  const sizes = Array.from(map.entries())
+    .map(([size_code, counts]) => ({
+      size_code,
+      available_count: counts.available,
+      total_count: counts.total,
+    }))
+    .sort((a, b) => {
+      const ia = sizeOrder.indexOf(a.size_code);
+      const ib = sizeOrder.indexOf(b.size_code);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.size_code.localeCompare(b.size_code);
+    });
+
+  return { sizes, availableCount };
+}
+
+function toPublicShop(shop: RawShopRow): PublicShopInfo {
+  return {
+    shop_code: shop.shop_code,
+    name: shop.name,
+    phone: shop.phone,
+    address: shop.address,
+    show_public_prices: shop.show_public_prices,
+  };
+}
+
+function toPublicGroup(group: RawGroupRow, showPrices: boolean): PublicGroupInfo {
+  return {
+    id: group.id,
+    group_code: group.group_code,
+    title: group.title,
+    category: group.category,
+    fabric_note: group.fabric_note,
+    base_price: showPrices ? Number(group.base_price) : null,
+  };
+}
+
+/**
+ * Strictly strips cost_price, shelf_note, and any private staff metadata.
+ */
+export function toPublicVariantCard(
+  variant: RawVariantRow,
+  group: RawGroupRow,
+  showPrices: boolean
+): PublicVariantCard {
+  const { sizes, availableCount } = buildSizeAvailability(variant.dress_items ?? []);
+  const retail = Number(variant.retail_price);
+  const base = Number(group.base_price);
+
+  return {
+    id: variant.id,
+    color_label: variant.color_label,
+    image_urls: variant.image_urls ?? [],
+    retail_price: showPrices ? retail : null,
+    fabric_note: variant.fabric_override ?? group.fabric_note ?? null,
+    is_price_override: Math.abs(retail - base) > 0.01,
+    sizes,
+    available_count: availableCount,
+  };
+}
+
+export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrScanResponse> {
+  const normalized = shortToken.trim().toUpperCase();
+  const admin = createAdminSupabaseClient();
+
+  const { data: tag } = await admin
+    .from("qr_tags")
+    .select("id, shop_id, tag_code, short_token, status")
+    .eq("short_token", normalized)
+    .maybeSingle();
+
+  if (!tag) {
+    return {
+      state: "not_found",
+      tag: null,
+      shop: null,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  const { data: shop } = await admin
+    .from("shops")
+    .select("id, shop_code, name, phone, address, show_public_prices, billing_mode, gstin")
+    .eq("id", tag.shop_id)
+    .single();
+
+  const publicShop = shop ? toPublicShop(shop as RawShopRow) : null;
+  const tagSummary = {
+    tag_code: tag.tag_code as string,
+    short_token: tag.short_token as string,
+    status: tag.status as QrTagStatus,
+  };
+
+  if (tag.status === "lost" || tag.status === "damaged" || tag.status === "retired") {
+    return {
+      state: "deactivated_tag",
+      tag: tagSummary,
+      shop: publicShop,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  if (tag.status === "available") {
+    return {
+      state: "unassigned_tag",
+      tag: tagSummary,
+      shop: publicShop,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  // Look up active dress_item bound to this tag (explicit safe column list)
+  const { data: item } = await admin
+    .from("dress_items")
+    .select("id, variant_id, size_code, status")
+    .eq("active_qr_tag_id", tag.id)
+    .maybeSingle();
+
+  if (!item) {
+    return {
+      state: "unassigned_tag",
+      tag: tagSummary,
+      shop: publicShop,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  // Explicit safe column list — NO cost_price, NO shelf_note
+  const { data: variant } = await admin
+    .from("design_variants")
+    .select("id, group_id, color_label, image_urls, retail_price, fabric_override")
+    .eq("id", item.variant_id)
+    .single();
+
+  if (!variant || !shop) {
+    return {
+      state: "not_found",
+      tag: tagSummary,
+      shop: publicShop,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  const { data: group } = await admin
+    .from("dress_groups")
+    .select("id, shop_id, group_code, title, category, fabric_note, base_price")
+    .eq("id", variant.group_id)
+    .single();
+
+  if (!group) {
+    return {
+      state: "not_found",
+      tag: tagSummary,
+      shop: publicShop,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  const { data: groupVariants } = await admin
+    .from("design_variants")
+    .select(
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+    )
+    .eq("group_id", group.id)
+    .order("created_at", { ascending: true });
+
+  const showPrices = Boolean((shop as RawShopRow).show_public_prices);
+  const typedGroup = group as RawGroupRow;
+  const allCards = ((groupVariants ?? []) as RawVariantRow[]).map((v) =>
+    toPublicVariantCard(v, typedGroup, showPrices)
+  );
+
+  const scannedCard = allCards.find((c) => c.id === variant.id) ?? null;
+  const siblings = allCards.filter((c) => c.id !== variant.id && c.available_count > 0);
+
+  return {
+    state: item.status === "sold" ? "sold_item" : "available_item",
+    tag: tagSummary,
+    shop: publicShop,
+    group: toPublicGroup(typedGroup, showPrices),
+    scanned_item: {
+      id: item.id as string,
+      size_code: item.size_code as string,
+      status: item.status as "available" | "reserved" | "sold" | "damaged",
+    },
+    scanned_variant: scannedCard,
+    sibling_variants: siblings,
+  };
+}
+
+export async function fetchPublicVariant(variantId: string): Promise<PublicVariantResponse | null> {
+  const admin = createAdminSupabaseClient();
+
+  const { data: variant } = await admin
+    .from("design_variants")
+    .select("id, shop_id, group_id, color_label, image_urls, retail_price, fabric_override")
+    .eq("id", variantId)
+    .maybeSingle();
+
+  if (!variant) return null;
+
+  const [{ data: shop }, { data: group }, { data: groupVariants }] = await Promise.all([
+    admin
+      .from("shops")
+      .select("id, shop_code, name, phone, address, show_public_prices, billing_mode, gstin")
+      .eq("id", variant.shop_id)
+      .single(),
+    admin
+      .from("dress_groups")
+      .select("id, shop_id, group_code, title, category, fabric_note, base_price")
+      .eq("id", variant.group_id)
+      .single(),
+    admin
+      .from("design_variants")
+      .select(
+        "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+      )
+      .eq("group_id", variant.group_id)
+      .order("created_at", { ascending: true }),
+  ]);
+
+  if (!shop || !group) return null;
+
+  const showPrices = Boolean((shop as RawShopRow).show_public_prices);
+  const typedGroup = group as RawGroupRow;
+  const allCards = ((groupVariants ?? []) as RawVariantRow[]).map((v) =>
+    toPublicVariantCard(v, typedGroup, showPrices)
+  );
+  const target = allCards.find((c) => c.id === variant.id);
+  if (!target) return null;
+
+  return {
+    shop: toPublicShop(shop as RawShopRow),
+    group: toPublicGroup(typedGroup, showPrices),
+    variant: target,
+    sibling_variants: allCards.filter((c) => c.id !== variant.id && c.available_count > 0),
+  };
+}
+
+export async function fetchPublicShopCatalog(shopCode: string) {
+  const admin = createAdminSupabaseClient();
+
+  const { data: shop } = await admin
+    .from("shops")
+    .select("id, shop_code, name, phone, address, show_public_prices, billing_mode, gstin")
+    .eq("shop_code", shopCode.toUpperCase())
+    .maybeSingle();
+
+  if (!shop) return null;
+  const typedShop = shop as RawShopRow;
+
+  const { data: groups } = await admin
+    .from("dress_groups")
+    .select("id, shop_id, group_code, title, category, fabric_note, base_price")
+    .eq("shop_id", typedShop.id)
+    .order("created_at", { ascending: false });
+
+  const { data: variants } = await admin
+    .from("design_variants")
+    .select(
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+    )
+    .eq("shop_id", typedShop.id);
+
+  const variantsByGroup = new Map<string, RawVariantRow[]>();
+  for (const v of (variants ?? []) as RawVariantRow[]) {
+    const arr = variantsByGroup.get(v.group_id) ?? [];
+    arr.push(v);
+    variantsByGroup.set(v.group_id, arr);
+  }
+
+  const publicGroups = ((groups ?? []) as RawGroupRow[])
+    .map((g) => {
+      const cards = (variantsByGroup.get(g.id) ?? []).map((v) =>
+        toPublicVariantCard(v, g, typedShop.show_public_prices)
+      );
+      const availableCards = cards.filter((c) => c.available_count > 0);
+      return {
+        ...toPublicGroup(g, typedShop.show_public_prices),
+        available_count: availableCards.reduce((sum, c) => sum + c.available_count, 0),
+        variants: availableCards,
+      };
+    })
+    .filter((g) => g.available_count > 0);
+
+  return {
+    shop: toPublicShop(typedShop),
+    groups: publicGroups,
+  };
+}
+
+export async function fetchPublicReceipt(publicToken: string): Promise<PublicReceiptResponse | null> {
+  const admin = createAdminSupabaseClient();
+
+  const { data: invoice } = await admin
+    .from("invoices")
+    .select(
+      "id, shop_id, transaction_id, invoice_number, invoice_type, customer_name, customer_phone, subtotal, discount_amount, tax_amount, grand_total, status, created_at"
+    )
+    .eq("public_token", publicToken)
+    .maybeSingle();
+
+  if (!invoice) return null;
+
+  const [{ data: shop }, { data: items }, { data: payments }] = await Promise.all([
+    admin
+      .from("shops")
+      .select("shop_code, name, phone, address, gstin, billing_mode")
+      .eq("id", invoice.shop_id)
+      .single(),
+    admin
+      .from("invoice_items")
+      .select(
+        "id, variant_id, description_snapshot, size_snapshot, hsn_snapshot, tag_code_snapshot, qty, unit_price, discount_amount, tax_rate, tax_amount, line_total, line_status"
+      )
+      .eq("invoice_id", invoice.id),
+    admin
+      .from("invoice_payments")
+      .select("method, amount, reference_note")
+      .eq("invoice_id", invoice.id),
+  ]);
+
+  if (!shop) return null;
+
+  return {
+    shop: shop as PublicReceiptResponse["shop"],
+    invoice: {
+      transaction_id: (invoice as { transaction_id?: string }).transaction_id ?? invoice.invoice_number,
+      invoice_number: invoice.invoice_number,
+      invoice_type: invoice.invoice_type,
+      customer_name: invoice.customer_name,
+      customer_phone: invoice.customer_phone,
+      subtotal: Number(invoice.subtotal),
+      discount_amount: Number(invoice.discount_amount),
+      tax_amount: Number(invoice.tax_amount),
+      grand_total: Number(invoice.grand_total),
+      status: invoice.status,
+      created_at: invoice.created_at,
+    },
+    items: (items ?? []).map((it) => ({
+      ...it,
+      unit_price: Number(it.unit_price),
+      discount_amount: Number(it.discount_amount),
+      tax_rate: Number(it.tax_rate),
+      tax_amount: Number(it.tax_amount),
+      line_total: Number(it.line_total),
+    })),
+    payments: (payments ?? []).map((p) => ({
+      ...p,
+      amount: Number(p.amount),
+    })),
+  };
+}

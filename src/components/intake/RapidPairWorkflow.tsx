@@ -1,0 +1,452 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy } from "lucide-react";
+import { compressImageFile } from "@/lib/image-compress";
+import { QrScannerModal } from "@/components/floor/QrScannerModal";
+import type { DressGroupWithCounts } from "@/types/database";
+
+interface TagSlot {
+  qr_tag_id: string;
+  tag_code: string;
+  size_code: string;
+  shelf_note: string;
+}
+
+const SIZE_OPTIONS = ["XS", "S", "M", "L", "XL", "XXL", "3XL", "FREE"];
+
+export function RapidPairWorkflow({
+  groups,
+  initialTag,
+  onGroupCreated,
+}: {
+  groups: DressGroupWithCounts[];
+  initialTag?: string;
+  onGroupCreated: () => void;
+}) {
+  const [groupId, setGroupId] = useState(groups[0]?.id ?? "");
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newGroupTitle, setNewGroupTitle] = useState("");
+  const [newGroupFabric, setNewGroupFabric] = useState("");
+  const [newGroupPrice, setNewGroupPrice] = useState("");
+
+  const [colorLabel, setColorLabel] = useState("");
+  const [retailPrice, setRetailPrice] = useState("");
+  const [costPrice, setCostPrice] = useState("");
+  const [hsnCode, setHsnCode] = useState("6204");
+  const [taxRate, setTaxRate] = useState("5");
+
+  const [imageUrl, setImageUrl] = useState<string>("");
+  const [uploading, setUploading] = useState(false);
+
+  const [slots, setSlots] = useState<TagSlot[]>([]);
+  const [tagInput, setTagInput] = useState(initialTag || "");
+  const [sizeInput, setSizeInput] = useState("M");
+  const [shelfInput, setShelfInput] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    const grp = groups.find((g) => g.id === groupId);
+    if (grp && !retailPrice) {
+      setRetailPrice(String(grp.base_price));
+    }
+  }, [groupId, groups, retailPrice]);
+
+  useEffect(() => {
+    if (initialTag) {
+      addTagByQuery(initialTag);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTag]);
+
+  async function handleCreateGroup() {
+    if (!newGroupTitle.trim() || !newGroupPrice) return;
+    setFeedback(null);
+    const res = await fetch("/api/inventory/groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: newGroupTitle.trim(),
+        fabric_note: newGroupFabric.trim() || null,
+        base_price: Number(newGroupPrice),
+      }),
+    });
+    const data = (await res.json()) as {
+      error?: string;
+      group?: { id: string; base_price: number };
+    };
+    if (!res.ok || !data.group) {
+      setFeedback({ type: "err", text: data.error || "Failed to create group" });
+      return;
+    }
+    setGroupId(data.group.id);
+    setRetailPrice(String(data.group.base_price));
+    setNewGroupOpen(false);
+    setNewGroupTitle("");
+    setNewGroupFabric("");
+    setNewGroupPrice("");
+    onGroupCreated();
+  }
+
+  async function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setFeedback(null);
+    try {
+      const compressed = await compressImageFile(file, { maxWidth: 1400, quality: 0.8 });
+      const fd = new FormData();
+      fd.append("file", compressed.blob, "dress.webp");
+      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+      const data = (await res.json()) as { url?: string; error?: string | { message?: string } };
+      if (!res.ok || !data?.url) {
+        setImageUrl("");
+        setFeedback({
+          type: "err",
+          text:
+            (typeof data?.error === "object" ? data.error?.message : data?.error) ||
+            "Image upload to Cloudflare R2 failed. Please try again.",
+        });
+        return;
+      }
+      setImageUrl(data.url);
+    } catch (err) {
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "Upload failed" });
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function addTagByQuery(raw: string) {
+    setFeedback(null);
+    const res = await fetch(`/api/qr/lookup?q=${encodeURIComponent(raw.trim())}`);
+    const data = (await res.json()) as {
+      error?: string;
+      tag?: { id: string; tag_code: string; status: string };
+    };
+    if (!res.ok || !data.tag) {
+      setFeedback({ type: "err", text: data.error || "Tag not found" });
+      return;
+    }
+    const tag = data.tag;
+    if (tag.status !== "available") {
+      setFeedback({
+        type: "err",
+        text: `Tag ${tag.tag_code} is currently "${tag.status}" and cannot be paired.`,
+      });
+      return;
+    }
+    if (slots.some((s) => s.qr_tag_id === tag.id)) {
+      setFeedback({ type: "err", text: `Tag ${tag.tag_code} is already in this list.` });
+      return;
+    }
+    setSlots((prev) => [
+      ...prev,
+      {
+        qr_tag_id: tag.id,
+        tag_code: tag.tag_code,
+        size_code: sizeInput,
+        shelf_note: shelfInput,
+      },
+    ]);
+    setTagInput("");
+  }
+
+  async function handleSavePair() {
+    if (!groupId || !colorLabel.trim() || !imageUrl || slots.length === 0) {
+      setFeedback({
+        type: "err",
+        text: "Select a group, upload a photo, enter color label, and scan at least 1 available QR tag.",
+      });
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/inventory/intake/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          group_id: groupId,
+          color_label: colorLabel.trim(),
+          image_urls: [imageUrl],
+          retail_price: Number(retailPrice || 0),
+          cost_price: costPrice ? Number(costPrice) : null,
+          hsn_code: hsnCode.trim() || null,
+          tax_rate: Number(taxRate || 0),
+          pieces: slots.map((s) => ({
+            qr_tag_id: s.qr_tag_id,
+            size_code: s.size_code,
+            shelf_note: s.shelf_note || null,
+          })),
+        }),
+      });
+      const data = (await res.json()) as { error?: string; permanent_url?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to save intake pair");
+
+      setFeedback({
+        type: "ok",
+        text: `Saved ${slots.length} piece(s) under ${colorLabel}! Permanent URL: ${data.permanent_url}`,
+      });
+      setSlots([]);
+      setColorLabel("");
+      setImageUrl("");
+      onGroupCreated();
+    } catch (err) {
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "Save failed" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Group Selector */}
+      <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-[var(--ink)]">1. Style Group</label>
+          <button
+            type="button"
+            onClick={() => setNewGroupOpen((v) => !v)}
+            className="text-xs font-semibold text-[var(--accent)]"
+          >
+            {newGroupOpen ? "Cancel" : "+ New Group"}
+          </button>
+        </div>
+
+        {!newGroupOpen ? (
+          <select
+            value={groupId}
+            onChange={(e) => setGroupId(e.target.value)}
+            className="mt-2 w-full rounded-xl border border-[var(--line)] px-3 py-2.5 text-sm"
+          >
+            <option value="">Choose group...</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.group_code} — {g.title} (₹{g.base_price})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              placeholder="Title (e.g. Chanderi Festive Set)"
+              value={newGroupTitle}
+              onChange={(e) => setNewGroupTitle(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              placeholder="Fabric (e.g. Cotton Silk)"
+              value={newGroupFabric}
+              onChange={(e) => setNewGroupFabric(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <div className="flex gap-2">
+              <input
+                type="number"
+                placeholder="Base ₹"
+                value={newGroupPrice}
+                onChange={(e) => setNewGroupPrice(e.target.value)}
+                className="w-full rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleCreateGroup}
+                className="shrink-0 rounded-xl bg-[var(--ink)] px-3 py-2 text-xs font-semibold text-white"
+              >
+                Create
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Photo & Design Details */}
+      <div className="rounded-2xl border border-[var(--line)] bg-white p-4 space-y-3">
+        <label className="text-xs font-semibold text-[var(--ink)]">2. Dress Photo &amp; Details</label>
+        <div className="flex items-start gap-4">
+          <label className="flex h-28 w-24 shrink-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-[var(--line)] bg-[var(--bg)] text-center text-[11px] text-[var(--muted)] hover:border-[var(--accent)]">
+            {uploading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+            ) : imageUrl ? (
+              <img src={imageUrl} alt="Preview" className="h-full w-full object-cover" />
+            ) : (
+              <>
+                <Camera className="h-5 w-5 mb-1 text-[var(--accent)]" />
+                Snap / Upload
+              </>
+            )}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handlePhotoSelect}
+              className="hidden"
+            />
+          </label>
+          <div className="grid flex-1 grid-cols-2 gap-2">
+            <input
+              type="text"
+              placeholder="Color label (e.g. Mustard Floral)"
+              value={colorLabel}
+              onChange={(e) => setColorLabel(e.target.value)}
+              className="col-span-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              placeholder="Retail Price ₹"
+              value={retailPrice}
+              onChange={(e) => setRetailPrice(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              placeholder="Cost Price ₹ (staff)"
+              value={costPrice}
+              onChange={(e) => setCostPrice(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              placeholder="HSN (e.g. 6204)"
+              value={hsnCode}
+              onChange={(e) => setHsnCode(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              placeholder="GST %"
+              value={taxRate}
+              onChange={(e) => setTaxRate(e.target.value)}
+              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Scan Tags (Clone × N Pieces) */}
+      <div className="rounded-2xl border border-[var(--line)] bg-white p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-[var(--ink)]">
+            3. Pair Physical QR Tag(s)
+          </label>
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+            <Copy className="h-3 w-3" />
+            Clone Photo × {slots.length || 1}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <select
+            value={sizeInput}
+            onChange={(e) => setSizeInput(e.target.value)}
+            className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+          >
+            {SIZE_OPTIONS.map((sz) => (
+              <option key={sz} value={sz}>
+                Size: {sz}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Shelf note (e.g. Rack B2)"
+            value={shelfInput}
+            onChange={(e) => setShelfInput(e.target.value)}
+            className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+          />
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2.5 text-xs font-semibold text-white"
+          >
+            <QrCode className="h-4 w-4" />
+            Scan Tag
+          </button>
+          <input
+            type="text"
+            placeholder="Or type suffix (0412)"
+            value={tagInput}
+            onChange={(e) => setTagInput(e.target.value)}
+            className="flex-1 rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => tagInput.trim() && addTagByQuery(tagInput)}
+            className="rounded-xl bg-[var(--ink)] px-3.5 py-2 text-xs font-semibold text-white"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+
+        {slots.length > 0 && (
+          <div className="space-y-1.5">
+            {slots.map((s, idx) => (
+              <div
+                key={s.qr_tag_id}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-bold text-[var(--ink)]">{s.tag_code}</span>
+                  <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium">
+                    {s.size_code}
+                  </span>
+                  {s.shelf_note && (
+                    <span className="ml-2 text-[var(--muted)]">{s.shelf_note}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSlots((prev) => prev.filter((_, i) => i !== idx))}
+                  className="text-[var(--muted)] hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {feedback && (
+        <div
+          className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-700"
+          }`}
+        >
+          {feedback.type === "ok" && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      <button
+        type="button"
+        disabled={saving}
+        onClick={handleSavePair}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--ok)] py-3.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60"
+      >
+        {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+        Save &amp; Pair {slots.length || ""} Piece(s)
+      </button>
+
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScan={(val) => {
+          setScannerOpen(false);
+          addTagByQuery(val);
+        }}
+      />
+    </div>
+  );
+}
