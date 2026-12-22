@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useStaffSession } from "@/hooks/useStaffSession";
+import { hasPermission } from "@/lib/rbac/permissions";
 import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy } from "lucide-react";
 import { compressImageFile } from "@/lib/image-compress";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
@@ -24,6 +26,8 @@ export function RapidPairWorkflow({
   initialTag?: string;
   onGroupCreated: () => void;
 }) {
+  const { role: staffRole } = useStaffSession();
+  const canViewCost = staffRole ? hasPermission(staffRole, "pricing:view_cost") : false;
   const [groupId, setGroupId] = useState(groups[0]?.id ?? "");
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newGroupTitle, setNewGroupTitle] = useState("");
@@ -304,13 +308,15 @@ export function RapidPairWorkflow({
               onChange={(e) => setRetailPrice(e.target.value)}
               className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
             />
-            <input
-              type="number"
-              placeholder="Cost Price ₹ (staff)"
-              value={costPrice}
-              onChange={(e) => setCostPrice(e.target.value)}
-              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
-            />
+            {canViewCost && (
+              <input
+                type="number"
+                placeholder="Cost Price ₹ (Owner/Admin)"
+                value={costPrice}
+                onChange={(e) => setCostPrice(e.target.value)}
+                className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+              />
+            )}
             <input
               type="text"
               placeholder="HSN (e.g. 6204)"

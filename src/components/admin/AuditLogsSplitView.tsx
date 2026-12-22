@@ -302,13 +302,21 @@ export function AuditLogsSplitView({
   return (
     <div className="space-y-4">
       {/* Summary Strip */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-[#E6DDD0] bg-white px-4 py-3">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
             Salesperson Edits
           </p>
           <p className="mt-0.5 text-xl font-bold tabular-nums text-[#1C1917]">
             {summary.salesperson_count}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 px-4 py-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-900">
+            Cash Manager Actions
+          </p>
+          <p className="mt-0.5 text-xl font-bold tabular-nums text-emerald-950">
+            {summary.cash_manager_count ?? cashManagerLogs.length}
           </p>
         </div>
         <div className="rounded-2xl border border-[#E6DDD0] bg-white px-4 py-3">

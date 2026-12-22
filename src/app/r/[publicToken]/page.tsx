@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { Loader2, Printer, Share2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { ReceiptTemplate } from "@/components/receipts/ReceiptTemplate";
 import type { PublicReceiptResponse } from "@/types/database";
 
@@ -51,32 +51,5 @@ export default function ReceiptPublicPage({
     );
   }
 
-  const shareUrl = typeof window !== "undefined" ? window.location.href : "";
-
-  return (
-    <main className="min-h-screen bg-[var(--bg)] px-4 py-8">
-      <div className="no-print mx-auto mb-4 flex max-w-md justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-3.5 py-2 text-xs font-semibold"
-        >
-          <Printer className="h-3.5 w-3.5" /> Print
-        </button>
-        <a
-          href={`https://wa.me/?text=${encodeURIComponent(
-            `Receipt ${data.invoice.invoice_number} from ${data.shop.name}: ${shareUrl}`
-          )}`}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white"
-        >
-          <Share2 className="h-3.5 w-3.5" /> WhatsApp
-        </a>
-      </div>
-      <div className="mx-auto max-w-md">
-        <ReceiptTemplate data={data} />
-      </div>
-    </main>
-  );
+  return <ReceiptTemplate data={data} />;
 }

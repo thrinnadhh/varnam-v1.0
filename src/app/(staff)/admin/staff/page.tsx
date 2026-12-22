@@ -386,61 +386,7 @@ function StaffManagementInner() {
 
       {tab === "directory" && (
         <>
-          {/* Add / Invite Staff Form */}
-          <form
-            onSubmit={handleInvite}
-            className="rounded-2xl border border-[var(--line)] bg-white p-5 shadow-xs space-y-4"
-          >
-            <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-              <UserPlus className="h-4 w-4 text-[var(--accent)]" />
-              Add Staff Account
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input
-                type="text"
-                placeholder="Full Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[var(--line)] px-3 text-xs outline-none focus:border-[var(--accent)]"
-              />
-              <input
-                type="email"
-                required
-                placeholder="staff@varnam.in"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[var(--line)] px-3 text-xs outline-none focus:border-[var(--accent)]"
-              />
-              <input
-                type="password"
-                placeholder="Temp password (min 6)"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-[var(--line)] px-3 text-xs outline-none focus:border-[var(--accent)]"
-              />
-              <select
-                value={newRole}
-                onChange={(e) => setNewRole(e.target.value as StaffRole)}
-                className="min-h-[44px] rounded-xl border border-[var(--line)] bg-white px-3 text-xs font-medium outline-none focus:border-[var(--accent)]"
-              >
-                {allowedNewRoles.map((r) => (
-                  <option key={r} value={r}>
-                    {getRoleDisplayLabel(r)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--ink)] px-5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-60"
-            >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Create / Bind Staff Member
-            </button>
-          </form>
-
-          {/* Staff List */}
+          {/* Staff List (Use '+ Add Staff Member' above to provision securely) */}
           <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
             {loading ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--muted)]">

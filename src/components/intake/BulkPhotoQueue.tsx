@@ -224,7 +224,13 @@ export function BulkPhotoQueue({
             }`}
           >
             <div className="relative aspect-[3/4] bg-neutral-100">
-              <img src={p.previewUrl} alt="" className="h-full w-full object-cover" />
+              {p.previewUrl ? (
+                <img src={p.previewUrl} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[10px] font-medium text-[#78716C]">
+                  No preview
+                </div>
+              )}
               {p.status === "paired" && (
                 <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
                   <CheckCircle2 className="h-3 w-3" />

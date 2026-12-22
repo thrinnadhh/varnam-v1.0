@@ -3,7 +3,6 @@
 import { use, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { CustomerFloorView } from "@/components/floor/CustomerFloorView";
-import { StaffPinDrawer } from "@/components/floor/StaffPinDrawer";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import type { PublicQrScanResponse } from "@/types/database";
 

@@ -67,13 +67,15 @@ export default function BillingPage() {
   const [addonDesc, setAddonDesc] = useState("");
   const [addonPrice, setAddonPrice] = useState("");
 
-  // Customer Capture
+  // Customer Capture & Salesperson Attribution
   const [isWalkIn, setIsWalkIn] = useState(false);
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerGstin, setCustomerGstin] = useState("");
   const [customerNotes, setCustomerNotes] = useState("");
+  const [salespersonId, setSalespersonId] = useState("");
+  const [salespersons, setSalespersons] = useState<Array<{ user_id: string; name: string; staff_code: string | null }>>([]);
   const [returningInfo, setReturningInfo] = useState<{ total_visits: number; total_spent: number } | null>(null);
   const [showMoreCustomer, setShowMoreCustomer] = useState(false);
 
@@ -193,6 +195,12 @@ export default function BillingPage() {
 
   useEffect(() => {
     void loadCounterPulse();
+    fetch("/api/billing/salespersons", { cache: "no-store" })
+      .then(async (r) => (r.ok ? ((await r.json()) as { salespersons?: typeof salespersons }) : null))
+      .then((d) => {
+        if (d?.salespersons) setSalespersons(d.salespersons);
+      })
+      .catch(() => {});
   }, [loadCounterPulse]);
 
   // Autofill returning customer when 10 digits typed
@@ -375,6 +383,7 @@ export default function BillingPage() {
           discount_value: rawDiscVal,
           discount_amount: manualDiscountAmount,
           coupon_code: appliedCoupon?.code ?? null,
+          salesperson_id: salespersonId || null,
           payment_mode: payMode,
           unclip_immediately: unclipImmediately,
           items: cart.map((l) => ({
@@ -423,6 +432,7 @@ export default function BillingPage() {
       setCustomerEmail("");
       setCustomerGstin("");
       setCustomerNotes("");
+      setSalespersonId("");
       setReturningInfo(null);
       void loadCounterPulse();
     } catch (err) {
@@ -665,6 +675,22 @@ export default function BillingPage() {
                   {isWalkIn ? "✓ Walk-in Selected" : "Walk-in"}
                 </button>
               </div>
+
+              <label className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#78716C] shrink-0">Assisted By</span>
+                <select
+                  value={salespersonId}
+                  onChange={(e) => setSalespersonId(e.target.value)}
+                  className="min-h-[38px] flex-1 max-w-[260px] rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-2.5 text-xs"
+                >
+                  <option value="">— Select Salesperson (optional) —</option>
+                  {salespersons.map((sp) => (
+                    <option key={sp.user_id} value={sp.user_id}>
+                      {sp.name} {sp.staff_code ? `(${sp.staff_code})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               {!isWalkIn && (
                 <>

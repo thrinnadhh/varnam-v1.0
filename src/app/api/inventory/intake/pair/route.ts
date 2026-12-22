@@ -67,7 +67,7 @@ export async function POST(req: Request) {
     if (result.variant_id) {
       const nowIso = new Date().toISOString();
       const isSales = auth.ctx.role === "salesperson";
-      await auth.supabase
+      const { error: apprErr } = await auth.supabase
         .from("design_variants")
         .update({
           approval_status: isSales ? "pending_approval" : "approved",
@@ -79,6 +79,9 @@ export async function POST(req: Request) {
         })
         .eq("id", result.variant_id)
         .eq("shop_id", auth.ctx.shopId);
+      if (apprErr) {
+        console.warn("[intake/pair] approval_status update warning:", apprErr.message);
+      }
     }
 
     await Promise.all([

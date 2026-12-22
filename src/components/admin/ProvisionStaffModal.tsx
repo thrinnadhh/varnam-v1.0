@@ -136,8 +136,16 @@ export function ProvisionStaffModal({
             <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-800">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>
-                Share these credentials now. The temporary password is{" "}
-                <strong>shown once</strong> and will be replaced on first login.
+                {actorRole === "admin" ? (
+                  <>
+                    Submitted for <strong>Shop Owner approval</strong>. This recruit cannot sign in until the Owner approves them in <strong>Pending Recruits</strong>. Share the temporary password once approved.
+                  </>
+                ) : (
+                  <>
+                    Share these credentials now. The temporary password is{" "}
+                    <strong>shown once</strong> and will be replaced on first login.
+                  </>
+                )}
               </span>
             </div>
 

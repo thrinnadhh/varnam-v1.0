@@ -125,6 +125,10 @@ export function PermissionLogsTable({
           <option value="all">All Permission Keys</option>
           <option value="product_table_access">Product Table Access</option>
           <option value="staff_role">Staff Role Change</option>
+          <option value="recruitment_approval">Recruit Approval</option>
+          <option value="can_update_bills">Admin Toggle: Bills</option>
+          <option value="can_approve_prices">Admin Toggle: Prices</option>
+          <option value="can_update_permissions">Admin Toggle: Perms</option>
         </select>
         <input
           type="date"

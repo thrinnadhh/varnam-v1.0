@@ -106,6 +106,15 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
 
   const { access } = guard;
+  if (access.role !== "owner") {
+    return NextResponse.json(
+      {
+        error:
+          "Forbidden: Admins must use the '+ Add Staff Member' provisioning flow (subject to Owner approval).",
+      },
+      { status: 403 }
+    );
+  }
   if (!canManageTargetRole(access.role, parsed.data.role)) {
     return NextResponse.json(
       { error: "Forbidden: Only an Owner can assign Owner or Admin roles." },
@@ -207,13 +216,24 @@ export async function PATCH(req: Request) {
   const { access } = guard;
   const { data: existing } = await access.supabase
     .from("shop_members")
-    .select("id, user_id, role, staff_code, branch_id, shop_id, is_active")
+    .select("id, user_id, role, staff_code, branch_id, shop_id, is_active, recruitment_status")
     .eq("id", parsed.data.member_id)
     .eq("shop_id", access.shopId)
     .maybeSingle();
 
   if (!existing) {
     return NextResponse.json({ error: "Member not found" }, { status: 404 });
+  }
+
+  if (
+    access.role !== "owner" &&
+    parsed.data.is_active === true &&
+    existing.recruitment_status === "pending_owner_approval"
+  ) {
+    return NextResponse.json(
+      { error: "Forbidden: Only Shop Owner can approve and activate a pending recruit." },
+      { status: 403 }
+    );
   }
 
   if (!canManageTargetRole(access.role, existing.role as Parameters<typeof canManageTargetRole>[1])) {
