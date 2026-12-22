@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e3e8f8"/>
+      <stop offset="100%" stop-color="#3f5194"/>
+    </linearGradient>
+    <pattern id="butti" width="48" height="48" patternUnits="userSpaceOnUse">
+      <circle cx="24" cy="24" r="3.5" fill="#ffffff" opacity="0.35"/>
+      <circle cx="0" cy="0" r="2" fill="#f3d280" opacity="0.45"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#butti)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#1e2a5a" stroke-width="2" opacity="0.3"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#25346e" stroke="#161f47" stroke-width="3"/>
+  <path d="M180 612 L420 612" stroke="#f3d280" stroke-width="7"/>
+  <path d="M175 636 L425 636" stroke="#dce4ff" stroke-width="8" stroke-dasharray="10 6"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#f3d280" stroke-width="5"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#ffffff" letter-spacing="3">ROYAL INDIGO</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#dce4ff" letter-spacing="2">AJRAKH COTTON</text>
+</svg>

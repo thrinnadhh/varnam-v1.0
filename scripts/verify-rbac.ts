@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import {
+  canManageTargetRole,
+  getDefaultHomeRoute,
+  hasPermission,
+  normalizeStaffRole,
+  stripCostFields,
+  stripPublicForbiddenFields,
+} from "../src/lib/rbac/permissions";
+import { canAccessRoute } from "../src/lib/permissions";
+
+console.log("=== RBAC Verification Suite ===");
+
+// 1. Default home routes
+assert.equal(getDefaultHomeRoute("owner"), "/admin");
+assert.equal(getDefaultHomeRoute("admin"), "/admin");
+assert.equal(getDefaultHomeRoute("billing_manager"), "/billing");
+assert.equal(getDefaultHomeRoute("salesperson"), "/sales");
+console.log("PASS: Default home routes");
+
+// 2. Legacy normalization
+assert.equal(normalizeStaffRole("cashier"), "billing_manager");
+assert.equal(normalizeStaffRole("billing_manager"), "billing_manager");
+assert.equal(normalizeStaffRole("owner"), "owner");
+assert.equal(normalizeStaffRole("invalid_role"), null);
+console.log("PASS: Role normalization");
+
+// 3. Salesperson strict denials (billing, unclip, cost, graph, PDF, KPIs, edit published price)
+assert.equal(hasPermission("salesperson", "inventory:intake"), true);
+assert.equal(hasPermission("salesperson", "inventory:edit_shelf"), true);
+assert.equal(hasPermission("salesperson", "inventory:move_group"), true);
+assert.equal(hasPermission("salesperson", "inventory:replace_tag"), true);
+assert.equal(hasPermission("salesperson", "billing:checkout"), false);
+assert.equal(hasPermission("salesperson", "billing:unclip_tag"), false);
+assert.equal(hasPermission("salesperson", "pricing:view_cost"), false);
+assert.equal(hasPermission("salesperson", "pricing:edit_sale"), false);
+assert.equal(hasPermission("salesperson", "inventory:graph_view"), false);
+assert.equal(hasPermission("salesperson", "inventory:print_qr_pdf"), false);
+assert.equal(hasPermission("salesperson", "reports:branch_kpi"), false);
+assert.equal(canAccessRoute("salesperson", "/billing"), false);
+assert.equal(canAccessRoute("salesperson", "/admin"), false);
+assert.equal(canAccessRoute("salesperson", "/intake"), true);
+console.log("PASS: Salesperson permissions & route denials");
+
+// 4. Billing Manager strict boundaries
+assert.equal(hasPermission("billing_manager", "billing:checkout"), true);
+assert.equal(hasPermission("billing_manager", "billing:unclip_tag"), true);
+assert.equal(hasPermission("billing_manager", "billing:returns"), true);
+assert.equal(hasPermission("billing_manager", "reports:shift_close"), true);
+assert.equal(hasPermission("billing_manager", "inventory:reprint_tag"), true);
+assert.equal(hasPermission("billing_manager", "inventory:replace_tag"), true);
+assert.equal(hasPermission("billing_manager", "pricing:edit_sale"), false);
+assert.equal(hasPermission("billing_manager", "pricing:view_cost"), false);
+assert.equal(hasPermission("billing_manager", "billing:void_invoice"), false);
+assert.equal(hasPermission("billing_manager", "billing:discount_override"), false);
+assert.equal(hasPermission("billing_manager", "inventory:graph_view"), false);
+assert.equal(hasPermission("billing_manager", "inventory:print_qr_pdf"), false);
+assert.equal(canAccessRoute("billing_manager", "/billing"), true);
+assert.equal(canAccessRoute("billing_manager", "/admin/groups"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/qr-pool"), false);
+assert.equal(canAccessRoute("billing_manager", "/intake"), false);
+console.log("PASS: Billing Manager permissions & route denials");
+
+// 5. Admin Toggle A (no cost/margin by default, no cross-branch, no admin/owner mgmt)
+assert.equal(hasPermission("admin", "staff:manage_branch"), true);
+assert.equal(hasPermission("admin", "staff:manage_admins"), false);
+assert.equal(hasPermission("admin", "branch:switch_all"), false);
+assert.equal(hasPermission("admin", "pricing:view_cost"), false);
+assert.equal(hasPermission("admin", "reports:margin_profit"), false);
+assert.equal(hasPermission("admin", "billing:void_invoice"), true);
+assert.equal(canManageTargetRole("admin", "owner"), false);
+assert.equal(canManageTargetRole("admin", "admin"), false);
+assert.equal(canManageTargetRole("admin", "billing_manager"), true);
+assert.equal(canManageTargetRole("admin", "salesperson"), true);
+console.log("PASS: Admin boundaries & privilege-escalation protection");
+
+// 6. Owner has all permissions
+assert.equal(hasPermission("owner", "branch:switch_all"), true);
+assert.equal(hasPermission("owner", "staff:manage_admins"), true);
+assert.equal(hasPermission("owner", "pricing:view_cost"), true);
+assert.equal(hasPermission("owner", "reports:margin_profit"), true);
+assert.equal(canManageTargetRole("owner", "admin"), true);
+assert.equal(canManageTargetRole("owner", "owner"), true);
+console.log("PASS: Owner full permissions");
+
+// 7. DTO field stripping
+const samplePayload = {
+  id: "v-1",
+  retail_price: 2500,
+  cost_price: 1100,
+  supplier_name: "Jaipur Looms",
+  margin_pct: 56,
+  profit: 1400,
+  shelf_note: "Rack B2",
+  nested: [{ cost_price: 900, retail_price: 1800, shelf_note: "Top Shelf" }],
+};
+
+const forOwner = stripCostFields(samplePayload, "owner") as Record<string, unknown>;
+assert.equal(forOwner.cost_price, 1100);
+assert.equal(forOwner.profit, 1400);
+
+const forBilling = stripCostFields(samplePayload, "billing_manager") as Record<string, unknown>;
+assert.equal("cost_price" in forBilling, false);
+assert.equal("supplier_name" in forBilling, false);
+assert.equal("margin_pct" in forBilling, false);
+assert.equal("profit" in forBilling, false);
+assert.equal(forBilling.retail_price, 2500);
+assert.equal("cost_price" in ((forBilling.nested as Array<Record<string, unknown>>)[0]), false);
+
+const forAdmin = stripCostFields(samplePayload, "admin") as Record<string, unknown>;
+assert.equal("cost_price" in forAdmin, false);
+
+const forPublic = stripPublicForbiddenFields(samplePayload) as Record<string, unknown>;
+assert.equal("cost_price" in forPublic, false);
+assert.equal("shelf_note" in forPublic, false);
+assert.equal("staff_pin_hash" in forPublic, false);
+assert.equal("shelf_note" in ((forPublic.nested as Array<Record<string, unknown>>)[0]), false);
+console.log("PASS: Role-aware & public DTO field stripping");
+
+console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

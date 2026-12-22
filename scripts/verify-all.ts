@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  BASE32_ALPHABET,
+  buildShortQrUrl,
+  formatTagCode,
+  generateShortToken,
+  hashStaffPin,
+  isValidShortToken,
+  parseScannedQrInput,
+  verifyStaffPin,
+} from "../src/lib/qr-tokens";
+import {
+  STICKER_PRESETS,
+  computeStickerCellBounds,
+  generateStickerSheetPdf,
+} from "../src/lib/pdf-stickers";
+import { toPublicVariantCard } from "../src/lib/public-queries";
+
+async function main() {
+  console.log("Running Varnam Boutique QR verification suite...\n");
+
+  // 1. Base32 token checks
+  for (let i = 0; i < 200; i++) {
+    const t = generateShortToken();
+    assert.equal(t.length, 6, "Token must be 6 chars");
+    assert.ok(isValidShortToken(t), `Invalid token: ${t}`);
+    for (const bad of ["0", "O", "1", "I", "L"]) {
+      assert.ok(!t.includes(bad), `Token ${t} contains forbidden char ${bad}`);
+      assert.ok(!BASE32_ALPHABET.includes(bad), `Alphabet contains ${bad}`);
+    }
+  }
+  const sampleUrl = buildShortQrUrl("K7M9P2", "https://vrn.app");
+  assert.equal(sampleUrl, "https://vrn.app/q/K7M9P2");
+  assert.ok(sampleUrl.length <= 26, `Short URL too long: ${sampleUrl.length}`);
+  assert.equal(formatTagCode("VRN", 412), "VRN-0412");
+  assert.deepEqual(parseScannedQrInput("https://vrn.app/q/k7m9p2"), {
+    type: "token",
+    value: "K7M9P2",
+  });
+  assert.deepEqual(parseScannedQrInput("vrn-0412"), {
+    type: "tag_code",
+    value: "VRN-0412",
+  });
+  assert.deepEqual(parseScannedQrInput("412"), {
+    type: "suffix",
+    value: "0412",
+  });
+  console.log("✓ Base32 short tokens & QR input parser passed");
+
+  // 2. Staff PIN hashing
+  const pinHash = hashStaffPin("4829");
+  assert.ok(verifyStaffPin("4829", pinHash), "Correct PIN should verify");
+  assert.ok(!verifyStaffPin("0000", pinHash), "Wrong PIN should fail");
+  assert.ok(!verifyStaffPin("4829", null), "Missing hash should fail");
+  console.log("✓ Staff PIN scrypt hash & timing-safe verify passed");
+
+  // 3. Public payload leak check (cost_price & shelf_note MUST be stripped)
+  const rawVariant = {
+    id: "11111111-1111-1111-1111-111111111111",
+    group_id: "22222222-2222-2222-2222-222222222222",
+    color_label: "Mustard Floral",
+    image_urls: ["https://media.vrn.app/test.webp"],
+    retail_price: 1450,
+    cost_price: 820, // STAFF ONLY
+    fabric_override: "Cotton",
+    dress_items: [
+      { id: "a", size_code: "M", status: "available", shelf_note: "Rack B2" },
+      { id: "b", size_code: "M", status: "available", shelf_note: "Rack B2" },
+      { id: "c", size_code: "L", status: "sold", shelf_note: "Bag 4" },
+    ],
+  };
+  const rawGroup = {
+    id: "22222222-2222-2222-2222-222222222222",
+    shop_id: "33333333-3333-3333-3333-333333333333",
+    group_code: "GRP-104",
+    title: "Rayon Festive Set",
+    category: "Kurtis",
+    fabric_note: "Rayon",
+    base_price: 1200,
+  };
+  const card = toPublicVariantCard(rawVariant, rawGroup, true);
+  const serialized = JSON.stringify(card);
+  assert.ok(!serialized.includes("cost_price"), "LEAK: cost_price found in public card!");
+  assert.ok(!serialized.includes("shelf_note"), "LEAK: shelf_note found in public card!");
+  assert.ok(!serialized.includes("820"), "LEAK: cost value found in public card!");
+  assert.ok(!serialized.includes("Rack B2"), "LEAK: shelf value found in public card!");
+  assert.equal(card.retail_price, 1450, "Retail price should be preserved");
+  assert.equal(card.is_price_override, true, "Price override flag should be true");
+  assert.equal(card.fabric_note, "Cotton", "Fabric override should be preserved");
+  assert.equal(card.available_count, 2, "Available count should be 2");
+  const hiddenCard = toPublicVariantCard(rawVariant, rawGroup, false);
+  assert.equal(hiddenCard.retail_price, null, "Price must hide when show_public_prices = false");
+  console.log("✓ Public payload leak check (zero cost_price/shelf_note) passed");
+
+  // 4. PDF geometry non-overlap + actual PDF generation (50-up, 65-up, 96-up)
+  const outDir = path.join(process.cwd(), "tmp-verify-pdfs");
+  fs.mkdirSync(outDir, { recursive: true });
+
+  for (const preset of ["50-up", "65-up", "96-up"] as const) {
+    const spec = STICKER_PRESETS[preset];
+    const boxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    for (let r = 0; r < spec.rows; r++) {
+      for (let c = 0; c < spec.cols; c++) {
+        const b = computeStickerCellBounds(spec, c, r);
+        assert.ok(b.xMm >= 0 && b.yMm >= 0, `${preset} cell out of left/top bounds`);
+        assert.ok(b.xMm + b.widthMm <= 210.01, `${preset} cell exceeds A4 width`);
+        assert.ok(b.yMm + b.heightMm <= 297.01, `${preset} cell exceeds A4 height`);
+        assert.ok(b.qrSizeMm >= 10, `${preset} QR size too small: ${b.qrSizeMm}mm`);
+        boxes.push({
+          x1: b.xMm,
+          y1: b.yMm,
+          x2: b.xMm + b.widthMm,
+          y2: b.yMm + b.heightMm,
+        });
+      }
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const overlapX = a.x1 < b.x2 - 0.01 && a.x2 > b.x1 + 0.01;
+        const overlapY = a.y1 < b.y2 - 0.01 && a.y2 > b.y1 + 0.01;
+        assert.ok(!(overlapX && overlapY), `${preset} overlap between cells ${i} and ${j}`);
+      }
+    }
+
+    const tags = Array.from({ length: spec.perPage }, (_, i) => ({
+      tag_code: formatTagCode("VRN", i + 1),
+      short_token: generateShortToken(),
+    }));
+    const bytes = await generateStickerSheetPdf({
+      shopCode: "VRN",
+      batchNo: 1,
+      tags,
+      preset,
+      shortDomain: "https://vrn.app",
+    });
+    const header = Buffer.from(bytes.slice(0, 5)).toString("ascii");
+    assert.equal(header, "%PDF-", `${preset} invalid PDF header`);
+    assert.ok(bytes.length > 2000, `${preset} PDF unexpectedly small`);
+    fs.writeFileSync(path.join(outDir, `VRN-${preset}.pdf`), bytes);
+    console.log(`✓ ${preset} A4 PDF verified (${boxes.length} non-overlapping cells, ${Math.round(bytes.length / 1024)} KB)`);
+  }
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  console.log("\nAll automated verification checks passed!");
+}
+
+main().catch((err) => {
+  console.error("Verification failed:", err);
+  process.exit(1);
+});

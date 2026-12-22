@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2e6f7"/>
+      <stop offset="100%" stop-color="#6b3fa0"/>
+    </linearGradient>
+    <pattern id="paisley" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M28 12 C40 12, 42 30, 28 42 C18 32, 16 12, 28 12 Z" fill="none" stroke="#f6e0a5" stroke-width="1.5" opacity="0.32"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#paisley)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#44206b" stroke-width="2" opacity="0.3"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#553c9a" stroke="#322659" stroke-width="3"/>
+  <path d="M180 612 L420 612" stroke="#f6e0a5" stroke-width="7"/>
+  <path d="M175 636 L425 636" stroke="#e9d8fd" stroke-width="8" stroke-dasharray="10 6"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#f6e0a5" stroke-width="5"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#ffffff" letter-spacing="3">PLUM SILK</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#f6e0a5" letter-spacing="2">TUSSAR FESTIVE</text>
+</svg>

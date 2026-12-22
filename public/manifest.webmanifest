@@ -1,0 +1,17 @@
+{
+  "name": "Varnam — Boutique QR Inventory & Counter Billing",
+  "short_name": "Varnam",
+  "description": "Reusable QR hang-tag inventory, Style Group selling, and Counter Billing for Indian apparel boutiques.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf8f5",
+  "theme_color": "#9b2335",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/mock-garments/mustard-floral.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7ecd0"/>
+      <stop offset="100%" stop-color="#e5c158"/>
+    </linearGradient>
+    <pattern id="motif" width="60" height="60" patternUnits="userSpaceOnUse">
+      <circle cx="30" cy="30" r="8" fill="#9b2335" opacity="0.18"/>
+      <circle cx="30" cy="30" r="3" fill="#b8860b" opacity="0.5"/>
+      <path d="M30 16 L33 24 L41 24 L35 29 L37 37 L30 32 L23 37 L25 29 L19 24 L27 24 Z" fill="#9b2335" opacity="0.12"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#motif)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#9b2335" stroke-width="2" opacity="0.35"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#d99b1e" stroke="#7c4d00" stroke-width="3"/>
+  <path d="M180 612 L420 612" stroke="#f7ecd0" stroke-width="8" stroke-dasharray="14 8"/>
+  <path d="M175 636 L425 636" stroke="#9b2335" stroke-width="10"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#f7ecd0" stroke-width="6"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#5b3a00" letter-spacing="3">MUSTARD FLORAL</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#7c4d00" letter-spacing="2">CHANDERI SILK</text>
+</svg>

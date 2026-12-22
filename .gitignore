@@ -1,0 +1,17 @@
+node_modules
+.next
+out
+.env
+.env.*
+.env.local
+.env.*.local
+tsconfig.tsbuildinfo
+.DS_Store
+tmp-verify-pdfs
+/dist/
+.vinext/
+.cloudflare/
+.ag-kit-backups/
+.agents/
+skills-lock.json
+VRN-batch-1-50-up.pdf

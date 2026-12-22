@@ -1,0 +1,20 @@
+[
+  {
+    "allowed": {
+      "origins": [
+        "https://varnam-boutique-qr.thrinnadhh369-b98.workers.dev",
+        "http://localhost:5173"
+      ],
+      "methods": ["GET", "PUT", "HEAD"],
+      "headers": [
+        "Content-Type",
+        "Content-Length",
+        "Authorization",
+        "x-amz-content-sha256",
+        "x-amz-date"
+      ]
+    },
+    "exposeHeaders": ["ETag"],
+    "maxAgeSeconds": 3600
+  }
+]

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f9dfe4"/>
+      <stop offset="100%" stop-color="#9b2335"/>
+    </linearGradient>
+    <pattern id="zari" width="44" height="44" patternUnits="userSpaceOnUse">
+      <path d="M0 22 L22 0 L44 22 L22 44 Z" fill="none" stroke="#f6d98e" stroke-width="1.4" opacity="0.32"/>
+      <circle cx="22" cy="22" r="2.5" fill="#f6d98e" opacity="0.5"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#zari)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#f6d98e" stroke-width="2" opacity="0.5"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#7c1828" stroke="#4a0c16" stroke-width="3"/>
+  <path d="M180 606 L420 606" stroke="#f6d98e" stroke-width="6"/>
+  <path d="M175 632 L425 632" stroke="#f6d98e" stroke-width="12" stroke-dasharray="16 8"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#f6d98e" stroke-width="6"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#ffffff" letter-spacing="3">MAROON ZARI</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#f6d98e" letter-spacing="2">BANARASI BLEND</text>
+</svg>

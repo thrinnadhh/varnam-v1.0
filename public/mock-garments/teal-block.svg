@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d8f0ee"/>
+      <stop offset="100%" stop-color="#3c8d88"/>
+    </linearGradient>
+    <pattern id="block" width="52" height="52" patternUnits="userSpaceOnUse">
+      <polygon points="26,8 44,26 26,44 8,26" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.28"/>
+      <circle cx="26" cy="26" r="4" fill="#f7e7b4" opacity="0.4"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#block)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#134e4a" stroke-width="2" opacity="0.35"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#136f6b" stroke="#0b3d3a" stroke-width="3"/>
+  <path d="M180 612 L420 612" stroke="#f2d58a" stroke-width="7" stroke-dasharray="10 6"/>
+  <path d="M175 636 L425 636" stroke="#e9fffc" stroke-width="8"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#f2d58a" stroke-width="5"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#0b3d3a" letter-spacing="3">TEAL BLOCK PRINT</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#134e4a" letter-spacing="2">HANDLOOM COTTON</text>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffdf8"/>
+      <stop offset="100%" stop-color="#eadbc2"/>
+    </linearGradient>
+    <pattern id="weave" width="32" height="32" patternUnits="userSpaceOnUse">
+      <rect width="16" height="16" fill="#d4af37" opacity="0.06"/>
+      <rect x="16" y="16" width="16" height="16" fill="#d4af37" opacity="0.06"/>
+    </pattern>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#weave)"/>
+  <rect x="24" y="24" width="552" height="752" fill="none" stroke="#b8860b" stroke-width="2" opacity="0.4"/>
+  <path d="M210 150 C250 185, 350 185, 390 150 L445 270 L395 290 L380 235 L425 650 L175 650 L220 235 L205 290 L155 270 Z" fill="#f4efe4" stroke="#b8860b" stroke-width="3"/>
+  <path d="M180 608 L420 608" stroke="#b8860b" stroke-width="6"/>
+  <path d="M175 634 L425 634" stroke="#9b2335" stroke-width="10"/>
+  <path d="M250 175 L300 265 L350 175" fill="none" stroke="#b8860b" stroke-width="5"/>
+  <text x="300" y="725" text-anchor="middle" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#5c4712" letter-spacing="3">IVORY KASAVU</text>
+  <text x="300" y="754" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#8b6b1d" letter-spacing="2">ORGANZA DUPATTA</text>
+</svg>
