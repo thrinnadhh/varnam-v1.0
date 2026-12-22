@@ -90,7 +90,10 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const body = await req.json();
+  const preGuard = await requireStaffAccess(req, ["staff:manage_branch", "staff:manage_admins"]);
+  if (!preGuard.ok) return preGuard.response;
+
+  const body = await req.json().catch(() => ({}));
   const parsed = addMemberSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
