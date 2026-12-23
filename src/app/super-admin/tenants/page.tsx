@@ -11,6 +11,7 @@ import {
   Clock,
   CreditCard,
   X,
+  Plus,
 } from "lucide-react";
 
 interface TenantRow {
@@ -57,6 +58,67 @@ export default function SuperAdminTenantsPage() {
   const [overrideCity, setOverrideCity] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Create Shop modal state
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newCode, setNewCode] = useState("");
+  const [newOwnerEmail, setNewOwnerEmail] = useState("");
+  const [newOwnerName, setNewOwnerName] = useState("");
+  const [newOwnerPassword, setNewOwnerPassword] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [newStarterTags, setNewStarterTags] = useState("50");
+  const [createErr, setCreateErr] = useState<string | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
+
+  async function handleCreateShop(e: React.FormEvent) {
+    e.preventDefault();
+    setCreateErr(null);
+    const code = newCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,5}$/.test(code)) {
+      setCreateErr("Shop code must be 3–5 letters or digits (e.g. KCH, SLK01).");
+      return;
+    }
+    if (newPin && !/^\d{4}$/.test(newPin)) {
+      setCreateErr("Staff PIN must be exactly 4 digits.");
+      return;
+    }
+    setCreateBusy(true);
+    try {
+      const r = await fetch("/api/super-admin/tenants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newName.trim(),
+          shop_code: code,
+          owner_email: newOwnerEmail.trim().toLowerCase(),
+          ...(newOwnerName.trim() ? { owner_name: newOwnerName.trim() } : {}),
+          ...(newOwnerPassword ? { owner_password: newOwnerPassword } : {}),
+          ...(newPin ? { pin: newPin } : {}),
+          starter_tag_count: Math.max(0, Math.min(200, Number(newStarterTags || 0))),
+        }),
+      });
+      const body = await r.json().catch(() => null);
+      if (!r.ok) {
+        setCreateErr(extractApiError(body, "Failed to create shop.").message);
+        return;
+      }
+      setShowCreate(false);
+      setNewName("");
+      setNewCode("");
+      setNewOwnerEmail("");
+      setNewOwnerName("");
+      setNewOwnerPassword("");
+      setNewPin("");
+      setNewStarterTags("50");
+      setFeedback(`Created boutique "${newName.trim()}" [${code}].`);
+      await load();
+    } catch {
+      setCreateErr("Network error while creating shop.");
+    } finally {
+      setCreateBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -133,12 +195,31 @@ export default function SuperAdminTenantsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-serif text-3xl font-semibold text-[#0B1B3D]">Boutiques Directory</h1>
-        <p className="text-xs text-[#78716C]">
-          Filter by city, plan, expiry, or payment status. Manage grace periods, holds, freezes &amp; quotas.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-serif text-3xl font-semibold text-[#0B1B3D]">Boutiques Directory</h1>
+          <p className="text-xs text-[#78716C]">
+            Filter by city, plan, expiry, or payment status. Manage grace periods, holds, freezes &amp; quotas.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setCreateErr(null);
+            setShowCreate(true);
+          }}
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-4 text-xs font-bold text-white hover:bg-[#1E293B]"
+        >
+          <Plus className="h-4 w-4" />
+          Create Shop
+        </button>
       </div>
+
+      {feedback && !selected && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+          {feedback}
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#E6DDD0] bg-white p-3 text-xs">
@@ -361,6 +442,143 @@ export default function SuperAdminTenantsPage() {
                 Save Overrides
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Shop Modal */}
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-3xl border border-[#E6DDD0] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#0B1B3D]">Create New Shop</h2>
+                <p className="text-xs text-[#78716C]">Provisions a boutique tenant and owner account.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCreate(false)}
+                className="rounded-lg p-1.5 text-[#78716C] hover:bg-[#FAF8F5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {createErr && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {createErr}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateShop} className="space-y-3 text-xs">
+              <div className="grid grid-cols-3 gap-2">
+                <label className="col-span-2 block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">Boutique Name</span>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="Kanchi Silk House"
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">Code</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={5}
+                    value={newCode}
+                    onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                    placeholder="KCH"
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3 font-mono uppercase"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="font-semibold text-[#0B1B3D]">Owner Email</span>
+                <input
+                  type="email"
+                  required
+                  value={newOwnerEmail}
+                  onChange={(e) => setNewOwnerEmail(e.target.value)}
+                  placeholder="owner@boutique.in"
+                  className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">Owner Name</span>
+                  <input
+                    type="text"
+                    value={newOwnerName}
+                    onChange={(e) => setNewOwnerName(e.target.value)}
+                    placeholder="Optional"
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">Owner Password</span>
+                  <input
+                    type="password"
+                    minLength={6}
+                    value={newOwnerPassword}
+                    onChange={(e) => setNewOwnerPassword(e.target.value)}
+                    placeholder="If new user"
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">4-Digit Staff PIN</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="Optional"
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3 font-mono tracking-widest"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#0B1B3D]">Starter QR Tags</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    value={newStarterTags}
+                    onChange={(e) => setNewStarterTags(e.target.value)}
+                    className="min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3 font-mono"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(false)}
+                  className="min-h-[40px] rounded-xl border border-[#E6DDD0] px-4 font-semibold text-[#78716C]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createBusy}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-4 font-bold text-white hover:bg-[#1E293B] disabled:opacity-60"
+                >
+                  {createBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {createBusy ? "Creating..." : "Create Shop"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -13,10 +13,11 @@ function LoginFormInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { pushToast } = useToast();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(searchParams.get("email") || "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [suggestRegister, setSuggestRegister] = useState(false);
 
   const rawNext = searchParams.get("next");
   const safeNext =
@@ -26,6 +27,7 @@ function LoginFormInner() {
   async function handleFormLogin(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setSuggestRegister(false);
     setLoading(true);
 
     try {
@@ -37,6 +39,7 @@ function LoginFormInner() {
 
       if (error || !data.user) {
         setErrorMsg(error?.message || "Invalid email or password.");
+        setSuggestRegister(true);
         return;
       }
 
@@ -46,7 +49,8 @@ function LoginFormInner() {
 
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (res.status === 403) {
-        setErrorMsg("Your staff account is disabled or has no active shop membership.");
+        setErrorMsg("No active shop is linked to this account yet. Register your shop or contact your owner.");
+        setSuggestRegister(true);
         await supabase.auth.signOut();
         return;
       }
@@ -76,11 +80,11 @@ function LoginFormInner() {
       <div className="w-full max-w-sm">
         <div className="rounded-3xl border border-[var(--line)] bg-white p-7 shadow-sm">
           <Link
-            href="/shop/VRN"
+            href="/"
             className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--ink)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Customer Storefront
+            Home
           </Link>
 
           <div className="mt-4 flex items-center gap-3">
@@ -103,7 +107,19 @@ function LoginFormInner() {
             {errorMsg && (
               <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
+                <div className="space-y-1">
+                  <span>{errorMsg}</span>
+                  {suggestRegister && (
+                    <div>
+                      <Link
+                        href={`/register${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`}
+                        className="font-bold text-[var(--accent)] underline"
+                      >
+                        Register your shop instead →
+                      </Link>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
             <div>
@@ -138,6 +154,16 @@ function LoginFormInner() {
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               {loading ? "Signing In..." : "Sign In"}
             </button>
+
+            <p className="pt-2 text-center text-xs text-[var(--muted)]">
+              Shop not registered yet?{" "}
+              <Link
+                href={`/register${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`}
+                className="font-semibold text-[var(--accent)] hover:underline"
+              >
+                Register Shop
+              </Link>
+            </p>
           </form>
         </div>
       </div>
