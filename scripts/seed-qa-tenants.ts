@@ -348,10 +348,11 @@ async function seed() {
 
         const shortToken = generateShortToken(6);
         const tagCode = `${spec.shopCode}-${String(idx).padStart(4, "0")}`;
-        const { data: tag } = await admin
+        const { data: tag, error: tagErr } = await admin
           .from("qr_tags")
           .insert({
             shop_id: shopId,
+            seq_number: idx,
             tag_code: tagCode,
             display_code: tagCode,
             short_token: shortToken,
@@ -360,6 +361,9 @@ async function seed() {
           })
           .select("id")
           .single();
+        if (tagErr) {
+          console.warn(`  [warn] qr_tags insert failed for ${tagCode}: ${tagErr.message}`);
+        }
 
         const { data: item } = await admin
           .from("dress_items")
@@ -388,6 +392,46 @@ async function seed() {
         if (approvalStatus === "rejected" && !sampleIds.rejectedShortToken) {
           sampleIds.rejectedShortToken = shortToken;
         }
+      }
+    }
+
+    // Ensure QA dress_items with null active_qr_tag_id get real qr_tags rows on idempotent re-run
+    const { data: untaggedItems } = await admin
+      .from("dress_items")
+      .select("id, variant_id")
+      .eq("shop_id", shopId)
+      .is("active_qr_tag_id", null)
+      .order("created_at", { ascending: true })
+      .limit(50);
+    if (untaggedItems && untaggedItems.length > 0) {
+      const { data: maxTag } = await admin
+        .from("qr_tags")
+        .select("seq_number")
+        .eq("shop_id", shopId)
+        .order("seq_number", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      let nextSeq = Number((maxTag as { seq_number?: number } | null)?.seq_number ?? 0) + 1;
+      for (const it of untaggedItems) {
+        const tok = generateShortToken(6);
+        const code = `${spec.shopCode}-${String(nextSeq).padStart(4, "0")}`;
+        const { data: createdTag } = await admin
+          .from("qr_tags")
+          .insert({
+            shop_id: shopId,
+            seq_number: nextSeq,
+            tag_code: code,
+            display_code: code,
+            short_token: tok,
+            batch_no: 1,
+            status: "assigned",
+          })
+          .select("id")
+          .single();
+        if (createdTag?.id) {
+          await admin.from("dress_items").update({ active_qr_tag_id: createdTag.id }).eq("id", it.id);
+        }
+        nextSeq += 1;
       }
     }
 
@@ -493,6 +537,34 @@ async function seed() {
         privId = insPriv?.id as string | undefined;
       }
       sampleIds.vaultOwnerOnlyFolderId = privId;
+
+      if (privId) {
+        // Seed a nested subfolder with owner_only=false inside the owner_only parent
+        // to regression-test recursive ancestor RLS enforcement (024_security_hardening.sql).
+        const { data: existingNested } = await admin
+          .from("vault_folders")
+          .select("id")
+          .eq("shop_id", shopId)
+          .eq("parent_id", privId)
+          .eq("name", "Nested Inside Private")
+          .maybeSingle();
+        let nestedId = existingNested?.id as string | undefined;
+        if (!nestedId) {
+          const { data: insNested } = await admin
+            .from("vault_folders")
+            .insert({
+              shop_id: shopId,
+              parent_id: privId,
+              name: "Nested Inside Private",
+              owner_only: false,
+              created_by: manifestUsers.owner1.userId,
+            })
+            .select("id")
+            .single();
+          nestedId = insNested?.id as string | undefined;
+        }
+        (sampleIds as Record<string, string | undefined>).vaultNestedUnderOwnerOnlyFolderId = nestedId;
+      }
 
       if (privId) {
         const { data: existingFile } = await admin

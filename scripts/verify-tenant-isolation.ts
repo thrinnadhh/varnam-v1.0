@@ -153,7 +153,7 @@ async function run() {
     record("A", "Cross-tenant products-table PATCH blocked", r.status === 403 || r.status === 404, `status=${r.status}`);
   }
   if (shop2.sampleIds.approvedShortToken) {
-    const r = await apiReq(cash1.cookieHeader, "GET", `/api/billing/scan?q=${shop2.sampleIds.approvedShortToken}`);
+    const r = await apiReq(cash1.cookieHeader, "GET", `/api/billing/scan?code=${shop2.sampleIds.approvedShortToken}`);
     record("A", "Cross-tenant billing scan blocked", r.status === 403 || r.status === 404, `status=${r.status}`);
   }
   if (shop2.sampleIds.vaultOwnerOnlyFileId) {
@@ -256,7 +256,7 @@ async function run() {
 
   // --- Suite E: Business Logic, Subscription & Input Guardrails ---
   if (shop1.sampleIds.pendingShortToken) {
-    const pScan = await apiReq(cash1.cookieHeader, "GET", `/api/billing/scan?q=${shop1.sampleIds.pendingShortToken}`);
+    const pScan = await apiReq(cash1.cookieHeader, "GET", `/api/billing/scan?code=${shop1.sampleIds.pendingShortToken}`);
     record("E", "Pending variant blocked at billing scan (409)", pScan.status === 409, `status=${pScan.status}`);
   }
 
@@ -291,6 +291,156 @@ async function run() {
     sizeBytes: 1024,
   });
   record("E", "Vault finalize rejects spoofed cross-tenant storageKey (403)", spoofKey.status === 403, `status=${spoofKey.status}`);
+
+  // --- Suite F: 024_security_hardening.sql Regression Checks ---
+  // F1. Direct PostgREST PATCH on shop_members as adminFull must fail / affect 0 rows
+  const { data: escalated, error: escErr } = await adminFull1.client
+    .from("shop_members")
+    .update({ role: "owner", can_approve_prices: true })
+    .eq("id", shop1.users.adminRestricted.memberId)
+    .select("id, role");
+  const escBlocked = Boolean(escErr) || (Array.isArray(escalated) && escalated.length === 0);
+  record(
+    "F",
+    "Direct PostgREST PATCH on shop_members as admin blocked",
+    escBlocked,
+    escErr ? `err(${escErr.code ?? "?"})=${escErr.message}` : `rows=${escalated?.length ?? 0}`
+  );
+
+  // F2. Direct PostgREST SELECT compensation_note on department_staff as adminFull denied (42501)
+  const { error: compErr } = await adminFull1.client
+    .from("department_staff")
+    .select("id, compensation_note")
+    .eq("shop_id", shop1.shopId)
+    .limit(1);
+  record(
+    "F",
+    "Direct PostgREST SELECT compensation_note denied for admin",
+    Boolean(compErr) && compErr?.code === "42501",
+    compErr ? `err(${compErr.code ?? "?"})=${compErr.message}` : "ERROR: compensation_note readable!"
+  );
+
+  const { error: safeDeptErr } = await adminFull1.client
+    .from("department_staff")
+    .select("id, full_name, role_title")
+    .eq("shop_id", shop1.shopId)
+    .limit(5);
+  record(
+    "F",
+    "Direct PostgREST SELECT non-sensitive department_staff columns works for admin",
+    safeDeptErr === null,
+    safeDeptErr ? `err=${safeDeptErr.message}` : "ok"
+  );
+
+  // F3. Nested owner_only=false Vault subfolder under owner_only=true parent hidden via RLS
+  if (shop1.sampleIds.vaultNestedUnderOwnerOnlyFolderId) {
+    const { data: nestedRows, error: nestedErr } = await adminFull1.client
+      .from("vault_folders")
+      .select("id, name, owner_only")
+      .eq("id", shop1.sampleIds.vaultNestedUnderOwnerOnlyFolderId);
+    const hidden = nestedErr === null && Array.isArray(nestedRows) && nestedRows.length === 0;
+    record(
+      "F",
+      "Recursive Vault RLS hides nested subfolder under owner_only parent",
+      hidden,
+      nestedErr ? `err=${nestedErr.message}` : `rows=${nestedRows?.length ?? 0}`
+    );
+  }
+
+  // F4. Checkout rejects excessive manual discount without valid PIN (403)
+  if (shop1.sampleIds.approvedItemId) {
+    const excessive = await apiReq(cash1.cookieHeader, "POST", "/api/billing/checkout", {
+      items: [
+        {
+          dress_item_id: shop1.sampleIds.approvedItemId,
+          description: "Discount Cap Test",
+          qty: 1,
+          unit_price: 1350,
+        },
+      ],
+      discount_type: "percent",
+      discount_value: 90,
+      discount_amount: 1215,
+      payments: [{ method: "cash", amount: 135 }],
+    });
+    record(
+      "F",
+      "Checkout rejects excessive manual discount without PIN (403)",
+      excessive.status === 403,
+      `status=${excessive.status} body=${truncBody(excessive.text, 120)}`
+    );
+  }
+
+  // F5. Malformed cookie returns clean JSON 401 (never 500)
+  const projectRef = new URL(SUPABASE_URL).hostname.split(".")[0];
+  const badCk = await fetch(`${BASE_URL}/api/auth/me`, {
+    headers: { Cookie: `sb-${projectRef}-auth-token=base64-NOTJSON!!!` },
+  });
+  const badCkText = await badCk.text();
+  let badCkIsJson = false;
+  try {
+    JSON.parse(badCkText);
+    badCkIsJson = true;
+  } catch {}
+  record(
+    "F",
+    "Malformed auth cookie returns clean JSON 401",
+    badCk.status === 401 && badCkIsJson,
+    `status=${badCk.status}, isJson=${badCkIsJson}`
+  );
+
+  // F6. Admin GET /api/admin/vault omits uploaded_by_email
+  const admVaultFiles = await apiReq(adminFull1.cookieHeader, "GET", "/api/admin/vault");
+  const leaksUploaderEmail = hasKeyDeep(admVaultFiles.json, "uploaded_by_email");
+  record(
+    "F",
+    "Admin GET /api/admin/vault omits uploaded_by_email",
+    admVaultFiles.status === 200 && !leaksUploaderEmail,
+    `status=${admVaultFiles.status}, hasUploadedByEmail=${leaksUploaderEmail}`
+  );
+
+  // F7. Pre-reset JWT rejected immediately after Owner reset-password
+  const preReset = await signInAs(shop1.users.sales1);
+  const resetRes = await apiReq(
+    owner1.cookieHeader,
+    "POST",
+    `/api/admin/staff/${shop1.users.sales1.memberId}/reset-password`,
+    { temp_password: shop1.users.sales1.password }
+  );
+  if (resetRes.status === 200) {
+    const afterResetMe = await apiReq(preReset.cookieHeader, "GET", "/api/auth/me");
+    const afterResetFirstLogin = await apiReq(
+      preReset.cookieHeader,
+      "POST",
+      "/api/auth/first-login-password",
+      {
+        current_password: shop1.users.sales1.password,
+        new_password: shop1.users.sales1.password,
+        confirm_password: shop1.users.sales1.password,
+      }
+    );
+    record(
+      "F",
+      "Pre-reset JWT immediately rejected on /api/auth/me (401)",
+      afterResetMe.status === 401,
+      `status=${afterResetMe.status}`
+    );
+    record(
+      "F",
+      "Pre-reset JWT immediately rejected on /api/auth/first-login-password (401)",
+      afterResetFirstLogin.status === 401,
+      `status=${afterResetFirstLogin.status}`
+    );
+    // Restore sales1 back to normal state via a fresh login after reset
+    const freshSales1 = await signInAs(shop1.users.sales1);
+    await apiReq(freshSales1.cookieHeader, "POST", "/api/auth/first-login-password", {
+      current_password: shop1.users.sales1.password,
+      new_password: shop1.users.sales1.password,
+      confirm_password: shop1.users.sales1.password,
+    });
+  } else {
+    record("F", "Owner reset-password for F7 setup succeeded", false, fmtFail(resetRes.status, resetRes.text));
+  }
 
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;

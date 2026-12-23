@@ -2,7 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
 import { requireActiveSubscription } from "@/lib/subscription-guard";
-import { invalidateInventoryCache } from "@/lib/cache";
+import {
+  checkPinLockout,
+  clearPinFailures,
+  invalidateInventoryCache,
+  MAX_PIN_ATTEMPTS,
+  recordPinFailure,
+} from "@/lib/cache";
+import { verifyPinHash } from "@/lib/pin-hash";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -21,6 +28,7 @@ const checkoutV2Schema = z.object({
   discount_type: z.enum(["flat", "percent"]).optional(),
   discount_value: z.number().min(0).optional(),
   discount_amount: z.number().min(0).default(0),
+  discount_pin: z.string().regex(/^\d{4}$/).optional().nullable(),
   coupon_code: z.string().trim().max(32).nullable().optional(),
   payment_mode: z.enum(["upi", "cash", "upi_cash", "card", "store_credit", "mixed"]).optional(),
   unclip_immediately: z.boolean().optional(),
@@ -115,6 +123,52 @@ export async function POST(req: Request) {
       }
     }
 
+    // Authoritative server-side discount override verification (never trust client booleans)
+    let discountOverrideVerified = access.role === "owner";
+    const manualDiscountRequested =
+      parsed.data.discount_amount > 0 ||
+      parsed.data.items.some((it) => (it.discount_amount ?? 0) > 0);
+
+    if (!discountOverrideVerified && manualDiscountRequested && parsed.data.discount_pin) {
+      const lockout = await checkPinLockout(access.shopId, access.user.id);
+      if (lockout.locked) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "PIN_LOCKED",
+              message: `Too many failed PIN attempts. Try again in ${Math.ceil(lockout.retryAfterSec / 60)} min.`,
+            },
+          },
+          { status: 429, headers: { "Retry-After": String(lockout.retryAfterSec) } }
+        );
+      }
+
+      const { data: shopPin } = await admin
+        .from("shops")
+        .select("staff_pin_hash")
+        .eq("id", access.shopId)
+        .maybeSingle();
+
+      if (shopPin?.staff_pin_hash && verifyPinHash(parsed.data.discount_pin, shopPin.staff_pin_hash)) {
+        discountOverrideVerified = true;
+        await clearPinFailures(access.shopId, access.user.id);
+      } else if (shopPin?.staff_pin_hash) {
+        const fail = await recordPinFailure(access.shopId, access.user.id);
+        const remaining = Math.max(0, MAX_PIN_ATTEMPTS - fail.attempts);
+        return NextResponse.json(
+          {
+            error: {
+              code: fail.locked ? "PIN_LOCKED" : "INVALID_DISCOUNT_PIN",
+              message: fail.locked
+                ? "PIN locked for 15 minutes due to repeated failures."
+                : `Incorrect manager PIN (${remaining} attempt${remaining === 1 ? "" : "s"} left).`,
+            },
+          },
+          { status: fail.locked ? 429 : 403 }
+        );
+      }
+    }
+
     const { data, error } = await admin.rpc("create_checkout_invoice", {
       p_shop_id: access.shopId,
       p_payload: {
@@ -123,10 +177,34 @@ export async function POST(req: Request) {
         bill_discount_amount: parsed.data.discount_amount,
       },
       p_actor_id: access.user.id,
+      p_discount_override_verified: discountOverrideVerified,
     });
 
     if (error) {
-      const mapped = mapRpcErrorToHttpStatus(error.message || "Checkout failed");
+      const rawMsg = error.message || "Checkout failed";
+      if (rawMsg.includes("DISCOUNT_PIN_REQUIRED")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "DISCOUNT_PIN_REQUIRED",
+              message: "Manager/Owner PIN is required to apply manual discounts.",
+            },
+          },
+          { status: 403 }
+        );
+      }
+      if (rawMsg.includes("DISCOUNT_LIMIT_EXCEEDED")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "DISCOUNT_LIMIT_EXCEEDED",
+              message: rawMsg.replace(/^FORBIDDEN:\s*DISCOUNT_LIMIT_EXCEEDED\s*[—-]\s*/, ""),
+            },
+          },
+          { status: 403 }
+        );
+      }
+      const mapped = mapRpcErrorToHttpStatus(rawMsg);
       return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }
 

@@ -105,7 +105,9 @@ export async function GET(req: Request) {
       ...f,
       size_bytes: Number(f.size_bytes ?? 0),
       uploaded_by_name: userMap.get(f.uploaded_by as string)?.name ?? "Staff",
-      uploaded_by_email: userMap.get(f.uploaded_by as string)?.email ?? null,
+      ...(access.role === "owner"
+        ? { uploaded_by_email: userMap.get(f.uploaded_by as string)?.email ?? null }
+        : {}),
     })),
   });
 }

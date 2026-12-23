@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { evictRbacCache, getAuthenticatedUser } from "@/lib/auth-guard";
+import { createClient } from "@supabase/supabase-js";
+import { evictRbacCache, extractSessionIatFromRequest, getAuthenticatedUser } from "@/lib/auth-guard";
 import { getDefaultHomeRoute, normalizeStaffRole } from "@/lib/rbac/permissions";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 const resetSchema = z
   .object({
+    current_password: z.string().min(1, "Current temporary password is required").max(128),
     new_password: z.string().min(8, "New password must be at least 8 characters").max(128),
     confirm_password: z.string().min(8).max(128),
   })
@@ -22,12 +24,70 @@ export async function POST(req: Request) {
   const parsed = resetSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid password payload" },
+      { error: { code: "INVALID_PAYLOAD", message: parsed.error.issues[0]?.message || "Invalid password payload" } },
       { status: 400 }
     );
   }
 
   const admin = createAdminSupabaseClient();
+
+  // Verify user actually has must_change_password = true and JWT was NOT issued before a reset
+  const { data: activeMemberships } = await admin
+    .from("shop_members")
+    .select("shop_id, must_change_password, password_reset_at")
+    .eq("user_id", auth.user.id)
+    .eq("is_active", true);
+
+  const iat = extractSessionIatFromRequest(req);
+  for (const m of activeMemberships ?? []) {
+    const resetAt = (m as { password_reset_at?: string | null }).password_reset_at;
+    if (resetAt && iat !== null) {
+      const resetEpoch = Math.floor(new Date(resetAt).getTime() / 1000);
+      if (iat < resetEpoch) {
+        return NextResponse.json(
+          { error: { code: "SESSION_REVOKED", message: "Session expired after password reset. Please sign in again." } },
+          { status: 401 }
+        );
+      }
+    }
+  }
+
+  const requiresChange = (activeMemberships ?? []).some((m) => Boolean(m.must_change_password));
+  if (!requiresChange) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "PASSWORD_CHANGE_NOT_REQUIRED",
+          message: "First-login password change is not required for this account.",
+        },
+      },
+      { status: 403 }
+    );
+  }
+
+  // Re-verify the temporary password via Supabase Auth before overwriting password
+  if (!auth.user.email) {
+    return NextResponse.json(
+      { error: { code: "UNAUTHORIZED", message: "Account email unavailable." } },
+      { status: 401 }
+    );
+  }
+  const verifyClient = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+  const { error: signInErr } = await verifyClient.auth.signInWithPassword({
+    email: auth.user.email,
+    password: parsed.data.current_password,
+  });
+  if (signInErr) {
+    return NextResponse.json(
+      { error: { code: "INVALID_CURRENT_PASSWORD", message: "Current temporary password is incorrect." } },
+      { status: 401 }
+    );
+  }
+
   const existingMeta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
 
   const { error: updateAuthErr } = await admin.auth.admin.updateUserById(auth.user.id, {
@@ -40,7 +100,7 @@ export async function POST(req: Request) {
 
   if (updateAuthErr) {
     return NextResponse.json(
-      { error: updateAuthErr.message || "Failed to update password" },
+      { error: { code: "UPDATE_FAILED", message: updateAuthErr.message || "Failed to update password" } },
       { status: 400 }
     );
   }

@@ -38,6 +38,7 @@ export interface CachedRbacMember {
   is_active: boolean;
   must_change_password?: boolean;
   can_approve_prices?: boolean;
+  password_reset_at?: string | null;
   shop: GuardedShopInfo;
 }
 
@@ -65,24 +66,82 @@ export function getClientIp(req: Request): string {
   return "unknown";
 }
 
+/**
+ * Extracts `iat` (issued-at epoch seconds) from the already-verified Supabase session JWT
+ * in the request cookies. Only used to compare against `shop_members.password_reset_at`
+ * AFTER `supabase.auth.getUser()` has cryptographically verified the user.
+ */
+export function extractSessionIatFromRequest(req: Request): number | null {
+  try {
+    const cookieHeader = req.headers.get("cookie") || "";
+    const parts = cookieHeader.split(";").map((p) => p.trim());
+    const authPairs: Array<{ name: string; value: string }> = [];
+    for (const part of parts) {
+      const eq = part.indexOf("=");
+      if (eq === -1) continue;
+      const name = part.slice(0, eq).trim();
+      const value = part.slice(eq + 1).trim();
+      if (name.startsWith("sb-") && name.includes("-auth-token")) {
+        authPairs.push({ name, value });
+      }
+    }
+    if (authPairs.length === 0) return null;
+
+    const exact = authPairs.find((c) => !/\.\d+$/.test(c.name));
+    let raw = exact?.value || "";
+    if (!raw) {
+      const chunks = authPairs
+        .filter((c) => /\.\d+$/.test(c.name))
+        .sort((a, b) => Number(a.name.split(".").pop()) - Number(b.name.split(".").pop()));
+      raw = chunks.map((c) => c.value).join("");
+    }
+    if (!raw) return null;
+
+    const sessionJson = raw.startsWith("base64-")
+      ? JSON.parse(Buffer.from(raw.slice(7), "base64url").toString("utf8"))
+      : JSON.parse(decodeURIComponent(raw));
+    const accessToken = sessionJson?.access_token;
+    if (typeof accessToken !== "string") return null;
+    const jwtParts = accessToken.split(".");
+    if (jwtParts.length !== 3) return null;
+    const payload = JSON.parse(Buffer.from(jwtParts[1], "base64url").toString("utf8"));
+    return typeof payload?.iat === "number" ? payload.iat : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getAuthenticatedUser(): Promise<
   | { ok: true; user: User; supabase: Awaited<ReturnType<typeof createServerSupabaseClient>> }
   | { ok: false; response: NextResponse }
 > {
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
 
-  if (error || !user) {
+    if (error || !user) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: { code: "UNAUTHORIZED", message: "Invalid or expired session." } },
+          { status: 401 }
+        ),
+      };
+    }
+
+    return { ok: true, user, supabase };
+  } catch {
     return {
       ok: false,
-      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      response: NextResponse.json(
+        { error: { code: "UNAUTHORIZED", message: "Invalid or expired session." } },
+        { status: 401 }
+      ),
     };
   }
-
-  return { ok: true, user, supabase };
 }
 
 async function fetchMembershipFromDb(
@@ -93,7 +152,7 @@ async function fetchMembershipFromDb(
   let query = supabase
     .from("shop_members")
     .select(
-      "user_id, shop_id, branch_id, role, is_active, must_change_password, can_approve_prices, shops(id, shop_code, name, billing_mode, is_tax_inclusive, show_public_prices, max_discount_pct)"
+      "user_id, shop_id, branch_id, role, is_active, must_change_password, can_approve_prices, password_reset_at, shops(id, shop_code, name, billing_mode, is_tax_inclusive, show_public_prices, max_discount_pct)"
     )
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
@@ -126,6 +185,7 @@ async function fetchMembershipFromDb(
         : role === "admin"
         ? (row as { can_approve_prices?: boolean | null }).can_approve_prices !== false
         : false,
+    password_reset_at: (row as { password_reset_at?: string | null }).password_reset_at ?? null,
     shop,
   };
 }
@@ -181,6 +241,26 @@ export async function requireStaffAccess(
         { status: 403 }
       ),
     };
+  }
+
+  // Immediate pre-reset JWT rejection (does not wait for JWT expiry)
+  if (member.password_reset_at) {
+    const iat = extractSessionIatFromRequest(req);
+    const resetEpoch = Math.floor(new Date(member.password_reset_at).getTime() / 1000);
+    if (iat !== null && iat < resetEpoch) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error: {
+              code: "SESSION_REVOKED",
+              message: "Session expired after password reset. Please sign in again.",
+            },
+          },
+          { status: 401 }
+        ),
+      };
+    }
   }
 
   // Hard enforcement: block all API access until first-login temporary password is changed

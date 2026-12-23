@@ -74,10 +74,19 @@ export async function POST(
     return NextResponse.json({ error: authErr.message || "Password reset failed" }, { status: 400 });
   }
 
+  const nowIso = new Date().toISOString();
   await admin
     .from("shop_members")
-    .update({ must_change_password: true })
+    .update({ must_change_password: true, password_reset_at: nowIso })
     .eq("id", target.id);
+
+  // Immediately revoke existing refresh tokens and sessions in Supabase Auth
+  const { error: revokeErr } = await admin.rpc("revoke_user_sessions", {
+    p_user_id: target.user_id as string,
+  });
+  if (revokeErr) {
+    console.warn("revoke_user_sessions failed:", revokeErr.message);
+  }
 
   await Promise.all([
     evictRbacCache({ userId: target.user_id as string, shopId: access.shopId }),

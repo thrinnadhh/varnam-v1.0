@@ -6,6 +6,7 @@ import { KeyRound, Loader2, AlertCircle, CheckCircle2, ShieldCheck } from "lucid
 
 export default function ChangePasswordPage() {
   const router = useRouter();
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -15,6 +16,10 @@ export default function ChangePasswordPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!currentPassword) {
+      setError("Please enter your current temporary password.");
+      return;
+    }
     if (newPassword.length < 8) {
       setError("New password must be at least 8 characters long.");
       return;
@@ -29,13 +34,21 @@ export default function ChangePasswordPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          current_password: currentPassword,
           new_password: newPassword,
           confirm_password: confirmPassword,
         }),
       });
-      const json = (await res.json()) as { error?: string; defaultHome?: string };
+      const json = (await res.json()) as {
+        error?: string | { code?: string; message?: string };
+        defaultHome?: string;
+      };
       if (!res.ok) {
-        setError(json.error || "Failed to update password.");
+        const msg =
+          typeof json.error === "string"
+            ? json.error
+            : json.error?.message || "Failed to update password.";
+        setError(msg);
         return;
       }
       setDone(true);
@@ -80,6 +93,18 @@ export default function ChangePasswordPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-semibold text-[#1C1917]">Current / Temporary Password</span>
+              <input
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter the temporary password you signed in with"
+                className="min-h-[46px] w-full rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3.5 text-sm outline-none focus:border-[#B45309] focus:bg-white"
+              />
+            </label>
+
             <label className="block space-y-1 text-xs">
               <span className="font-semibold text-[#1C1917]">New Password (min 8 characters)</span>
               <input

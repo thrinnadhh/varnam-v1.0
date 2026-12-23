@@ -87,6 +87,7 @@ export default function BillingPage() {
   // Discount, Coupon & Payment Mode
   const [discountType, setDiscountType] = useState<"flat" | "percent">("flat");
   const [discountValue, setDiscountValue] = useState("0");
+  const [discountPin, setDiscountPin] = useState("");
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<{
     code: string;
@@ -411,6 +412,7 @@ export default function BillingPage() {
           discount_type: discountType,
           discount_value: rawDiscVal,
           discount_amount: manualDiscountAmount,
+          discount_pin: manualDiscountAmount > 0 && /^\d{4}$/.test(discountPin) ? discountPin : undefined,
           coupon_code: appliedCoupon?.code ?? null,
           salesperson_id: salespersonId || null,
           payment_mode: effectivePayMode,
@@ -458,6 +460,7 @@ export default function BillingPage() {
       pushToast(`Billed ${json.transaction_id}!`);
       setCart([]);
       setDiscountValue("0");
+      setDiscountPin("");
       setAppliedCoupon(null);
       setCouponInput("");
       setCouponErr(null);
@@ -892,6 +895,23 @@ export default function BillingPage() {
                   <div className="flex justify-between text-emerald-700">
                     <span>Discount</span>
                     <span>− {formatInr(discountAmount)}</span>
+                  </div>
+                )}
+
+                {manualDiscountAmount > 0 && user?.role !== "owner" && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px]">
+                    <span className="font-semibold text-amber-900">
+                      Manager PIN (if required)
+                    </span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={discountPin}
+                      onChange={(e) => setDiscountPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                      placeholder="4-digit"
+                      className="h-8 w-20 rounded-lg border border-amber-300 bg-white px-2 text-center font-mono text-xs tracking-widest"
+                    />
                   </div>
                 )}
 
