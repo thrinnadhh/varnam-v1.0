@@ -136,7 +136,7 @@ export async function POST(req: Request) {
 
   // Write audit & permission logs — NEVER log default_password!
   await Promise.all([
-    evictRbacCache(targetUserId, access.shopId),
+    evictRbacCache({ userId: targetUserId, shopId: access.shopId }),
     recordAuditLog({
       shopId: access.shopId,
       branchId: targetBranchId,

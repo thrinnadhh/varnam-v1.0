@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
 import { requireActiveSubscription } from "@/lib/subscription-guard";
-import { cacheKeys, evictRbacCache } from "@/lib/cache";
+import { evictRbacCache } from "@/lib/cache";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
@@ -80,7 +80,7 @@ export async function POST(
     .eq("id", target.id);
 
   await Promise.all([
-    evictRbacCache(access.shopId, target.user_id as string),
+    evictRbacCache({ userId: target.user_id as string, shopId: access.shopId }),
     recordAuditLog({
       shopId: access.shopId,
       branchId: (target.branch_id as string | null) ?? access.branchId,

@@ -29,3 +29,45 @@ export function createAdminSupabaseClient() {
     },
   });
 }
+
+export interface ResolvedAdminUser {
+  id: string;
+  email: string | null;
+  name: string;
+}
+
+/**
+ * Resolves auth user metadata ONLY for an explicit list of tenant-scoped user IDs.
+ * Replaces global `admin.auth.admin.listUsers()` calls (CWE-200).
+ */
+export async function resolveAdminUsersByIds(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  userIds: Array<string | null | undefined>
+): Promise<Map<string, ResolvedAdminUser>> {
+  const uniqueIds = Array.from(
+    new Set(userIds.filter((id): id is string => typeof id === "string" && id.length > 0))
+  );
+  const map = new Map<string, ResolvedAdminUser>();
+  if (uniqueIds.length === 0) return map;
+
+  const results = await Promise.allSettled(
+    uniqueIds.map((uid) => admin.auth.admin.getUserById(uid))
+  );
+
+  for (const res of results) {
+    if (res.status !== "fulfilled") continue;
+    const u = res.value.data?.user;
+    if (!u) continue;
+    map.set(u.id, {
+      id: u.id,
+      email: u.email ?? null,
+      name:
+        (u.user_metadata?.full_name as string | undefined) ||
+        (u.user_metadata?.name as string | undefined) ||
+        u.email?.split("@")[0] ||
+        "Staff",
+    });
+  }
+
+  return map;
+}

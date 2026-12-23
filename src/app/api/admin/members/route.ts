@@ -5,7 +5,7 @@ import { clearPinFailures } from "@/lib/cache";
 import { recordAuditLog, recordPermissionLog } from "@/lib/audit/logger";
 import { canManageTargetRole } from "@/lib/rbac/permissions";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
-import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { createAdminSupabaseClient, resolveAdminUsersByIds } from "@/lib/supabase/admin";
 
 const roleEnum = z.enum(["owner", "admin", "billing_manager", "salesperson"]);
 
@@ -54,23 +54,12 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
 
-  // Enrich with emails/names from Auth Admin API (server-side only, never hashes)
+  // Enrich with emails/names ONLY for tenant-scoped members (never global listUsers)
   const admin = createAdminSupabaseClient();
-  const userMap = new Map<string, { email: string | null; name: string | null }>();
-  try {
-    const { data: usersPage } = await admin.auth.admin.listUsers({ perPage: 200 });
-    for (const u of usersPage?.users ?? []) {
-      userMap.set(u.id, {
-        email: u.email ?? null,
-        name:
-          (u.user_metadata?.full_name as string | undefined) ||
-          (u.user_metadata?.name as string | undefined) ||
-          null,
-      });
-    }
-  } catch {
-    // Non-fatal if service role unavailable in dev
-  }
+  const userMap = await resolveAdminUsersByIds(
+    admin,
+    (data ?? []).map((m) => m.user_id as string)
+  );
 
   const members = (data ?? []).map((m) => {
     const meta = userMap.get(m.user_id as string);
@@ -78,7 +67,7 @@ export async function GET(req: Request) {
       ...m,
       branch_id: m.branch_id ?? m.shop_id,
       email: meta?.email ?? null,
-      name: meta?.name ?? meta?.email?.split("@")[0] ?? "Staff",
+      name: meta?.name ?? "Staff",
     };
   });
 
@@ -127,36 +116,34 @@ export async function POST(req: Request) {
 
   let targetUserId = parsed.data.user_id ?? null;
 
-  // Create/locate auth user when email is supplied
+  // Create auth user when email is supplied (avoid global listUsers enumeration)
   if (!targetUserId && parsed.data.email) {
     const admin = createAdminSupabaseClient();
     const email = parsed.data.email.trim().toLowerCase();
-    const { data: list } = await admin.auth.admin.listUsers({ perPage: 200 });
-    const existing = list?.users?.find((u) => u.email?.toLowerCase() === email);
-
-    if (existing) {
-      targetUserId = existing.id;
-    } else {
-      if (!parsed.data.password) {
-        return NextResponse.json(
-          { error: "Password (min 6 chars) is required for a new staff account." },
-          { status: 400 }
-        );
-      }
-      const { data: created, error: createErr } = await admin.auth.admin.createUser({
-        email,
-        password: parsed.data.password,
-        email_confirm: true,
-        user_metadata: parsed.data.name ? { full_name: parsed.data.name } : undefined,
-      });
-      if (createErr || !created.user) {
-        return NextResponse.json(
-          { error: createErr?.message || "Failed to create auth user" },
-          { status: 400 }
-        );
-      }
-      targetUserId = created.user.id;
+    if (!parsed.data.password) {
+      return NextResponse.json(
+        { error: "Password (min 6 chars) is required for a new staff account." },
+        { status: 400 }
+      );
     }
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email,
+      password: parsed.data.password,
+      email_confirm: true,
+      user_metadata: parsed.data.name ? { full_name: parsed.data.name } : undefined,
+    });
+    if (createErr || !created.user) {
+      const isDup = /already|registered|exists/i.test(createErr?.message || "");
+      return NextResponse.json(
+        {
+          error: isDup
+            ? "An account with this email already exists. Provide the existing user_id instead."
+            : createErr?.message || "Failed to create auth user",
+        },
+        { status: isDup ? 409 : 400 }
+      );
+    }
+    targetUserId = created.user.id;
   }
 
   if (!targetUserId) {
@@ -185,7 +172,7 @@ export async function POST(req: Request) {
   }
 
   await Promise.all([
-    evictRbacCache(targetUserId, access.shopId),
+    evictRbacCache({ userId: targetUserId, shopId: access.shopId }),
     recordAuditLog({
       shopId: access.shopId,
       branchId: targetBranchId,
@@ -256,7 +243,7 @@ export async function PATCH(req: Request) {
   if (parsed.data.action === "clear_pin_lock") {
     await Promise.all([
       clearPinFailures(access.shopId, existing.user_id as string),
-      evictRbacCache(existing.user_id as string, access.shopId),
+      evictRbacCache({ userId: existing.user_id as string, shopId: access.shopId }),
       recordAuditLog({
         shopId: access.shopId,
         branchId: access.branchId,
@@ -288,7 +275,7 @@ export async function PATCH(req: Request) {
   }
 
   // Instant Redis RBAC cache eviction on role/branch/active change + audit logs
-  await evictRbacCache(existing.user_id as string, access.shopId);
+  await evictRbacCache({ userId: existing.user_id as string, shopId: access.shopId });
   if (parsed.data.role && parsed.data.role !== existing.role) {
     await recordPermissionLog({
       shopId: access.shopId,
@@ -378,7 +365,7 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: mapped.error }, { status: mapped.status });
   }
 
-  await evictRbacCache(existing.user_id as string, access.shopId);
+  await evictRbacCache({ userId: existing.user_id as string, shopId: access.shopId });
   try {
     const admin = createAdminSupabaseClient();
     await admin.auth.admin.signOut(existing.user_id as string);

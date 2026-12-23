@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
   await Promise.all([
-    evictRbacCache(recruit.user_id as string, access.shopId),
+    evictRbacCache({ userId: recruit.user_id as string, shopId: access.shopId }),
     recordPermissionLog({
       shopId: access.shopId,
       branchId: access.branchId,

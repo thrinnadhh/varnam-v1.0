@@ -61,7 +61,7 @@ export async function PATCH(
     .eq("shop_id", shopId);
 
   for (const m of members ?? []) {
-    await evictRbacCache(m.user_id as string, shopId);
+    await evictRbacCache({ userId: m.user_id as string, shopId });
   }
 
   return NextResponse.json({ tenant: data });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireStaffAccess } from "@/lib/auth-guard";
-import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { createAdminSupabaseClient, resolveAdminUsersByIds } from "@/lib/supabase/admin";
 
 export async function GET(req: Request) {
   const guard = await requireStaffAccess(req, ["staff:manage_branch", "staff:manage_admins"]);
@@ -15,20 +15,15 @@ export async function GET(req: Request) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-  // Attach emails safely
-  const userMap = new Map<string, string>();
-  try {
-    const { data: users } = await admin.auth.admin.listUsers({ perPage: 200 });
-    for (const u of users?.users ?? []) {
-      if (u.email) userMap.set(u.id, u.email);
-    }
-  } catch {
-    // non-fatal
-  }
+  const rawRows = (data ?? []) as Array<Record<string, unknown>>;
+  const userMap = await resolveAdminUsersByIds(
+    admin,
+    rawRows.map((r) => (r.user_id ? String(r.user_id) : null))
+  );
 
-  const rows = ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+  const rows = rawRows.map((r) => ({
     ...r,
-    email: userMap.get(String(r.user_id)) ?? null,
+    email: userMap.get(String(r.user_id))?.email ?? null,
   }));
 
   return NextResponse.json({ rows });

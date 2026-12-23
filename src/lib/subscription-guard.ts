@@ -30,33 +30,12 @@ export interface ShopSubscriptionSnapshot {
   total_storage_bytes: number;
 }
 
-/**
- * Fetches shop subscription snapshot via fail-open Redis cache (`sub:shop:{shopId}`, 300s TTL)
- * and recomputes expiry/grace boundaries against `Date.now()` even on a cache hit.
- */
-export async function getShopSubscriptionSnapshot(
-  shopId: string,
-  options?: { bypassCache?: boolean }
-): Promise<ShopSubscriptionSnapshot | null> {
-  const key = cacheKeys.subShop(shopId);
-  let snap: ShopSubscriptionSnapshot | null = null;
+type SubscriptionSnapshotResult =
+  | { status: "ok"; snapshot: ShopSubscriptionSnapshot }
+  | { status: "not_found" }
+  | { status: "error"; message: string };
 
-  if (!options?.bypassCache) {
-    snap = await safeGet<ShopSubscriptionSnapshot>(key);
-  }
-
-  if (!snap) {
-    const admin = createAdminSupabaseClient();
-    const { data, error } = await admin.rpc("get_shop_subscription_status", {
-      p_shop_id: shopId,
-    });
-    if (error || !data || !(data as ShopSubscriptionSnapshot).found) {
-      return null;
-    }
-    snap = data as ShopSubscriptionSnapshot;
-    await safeSet(key, snap, TTL.RBAC_MEMBER);
-  }
-
+function applyLiveBoundaries(snap: ShopSubscriptionSnapshot): ShopSubscriptionSnapshot {
   // Real-time boundary check against Date.now()
   const nowMs = Date.now();
   const expiresMs = new Date(snap.expires_at).getTime();
@@ -90,23 +69,104 @@ export async function getShopSubscriptionSnapshot(
 }
 
 /**
- * Guard for write routes (`/api/intake/*`, `/api/media/upload`, `/api/billing/checkout`, `/api/qr/batch`).
- * Rejects `locked` / `expired` shops immediately with HTTP 402 and structured code.
+ * Fetches shop subscription snapshot via fail-open Redis cache (`sub:shop:{shopId}`, 300s TTL)
+ * falling through to the authoritative Supabase RPC, distinguishing transient DB errors from missing snapshots.
+ */
+async function fetchShopSubscriptionSnapshot(
+  shopId: string,
+  options?: { bypassCache?: boolean }
+): Promise<SubscriptionSnapshotResult> {
+  const key = cacheKeys.subShop(shopId);
+  let snap: ShopSubscriptionSnapshot | null = null;
+
+  if (!options?.bypassCache) {
+    // Redis cache read remains fail-open: cache failure falls through to Supabase.
+    snap = await safeGet<ShopSubscriptionSnapshot>(key);
+  }
+
+  if (!snap) {
+    try {
+      const admin = createAdminSupabaseClient();
+      const { data, error } = await admin.rpc("get_shop_subscription_status", {
+        p_shop_id: shopId,
+      });
+      if (error) {
+        return { status: "error", message: error.message || "Subscription lookup failed." };
+      }
+      if (!data || !(data as ShopSubscriptionSnapshot).found) {
+        return { status: "not_found" };
+      }
+      snap = data as ShopSubscriptionSnapshot;
+      await safeSet(key, snap, TTL.RBAC_MEMBER);
+    } catch (err) {
+      return {
+        status: "error",
+        message: err instanceof Error ? err.message : "Subscription lookup failed.",
+      };
+    }
+  }
+
+  return { status: "ok", snapshot: applyLiveBoundaries(snap) };
+}
+
+/**
+ * Fetches shop subscription snapshot via fail-open Redis cache (`sub:shop:{shopId}`, 300s TTL)
+ * and recomputes expiry/grace boundaries against `Date.now()` even on a cache hit.
+ */
+export async function getShopSubscriptionSnapshot(
+  shopId: string,
+  options?: { bypassCache?: boolean }
+): Promise<ShopSubscriptionSnapshot | null> {
+  const result = await fetchShopSubscriptionSnapshot(shopId, options);
+  return result.status === "ok" ? result.snapshot : null;
+}
+
+function subscriptionCheckFailedResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: {
+        code: "SUBSCRIPTION_CHECK_FAILED",
+        message: "Unable to verify subscription status right now. Please try again shortly.",
+      },
+    },
+    { status: 503 }
+  );
+}
+
+function subscriptionNotFoundResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: {
+        code: "SUBSCRIPTION_NOT_FOUND",
+        message: "No active subscription record found for this boutique.",
+      },
+    },
+    { status: 403 }
+  );
+}
+
+/**
+ * Fail-closed guard for write routes (`/api/intake/*`, `/api/media/upload`, `/api/billing/checkout`, `/api/qr/batch`).
+ * Rejects `locked` / `expired` shops with HTTP 402, missing snapshots with HTTP 403, and transient DB errors with HTTP 503.
  */
 export async function requireActiveSubscription(
   shopId: string
 ): Promise<
-  | { ok: true; subscription: ShopSubscriptionSnapshot | null; warningHeader?: string }
+  | { ok: true; subscription: ShopSubscriptionSnapshot; warningHeader?: string }
   | { ok: false; response: NextResponse }
 > {
   // Check shop-level lifecycle status (frozen / on_hold / grace_until / plan_expires_at)
   try {
     const admin = createAdminSupabaseClient();
-    const { data: shop } = await admin
+    const { data: shop, error: shopError } = await admin
       .from("shops")
       .select("account_status, grace_until, plan_expires_at, status_reason")
       .eq("id", shopId)
       .maybeSingle();
+
+    if (shopError) {
+      return { ok: false, response: subscriptionCheckFailedResponse() };
+    }
 
     if (shop) {
       const nowMs = Date.now();
@@ -144,8 +204,14 @@ export async function requireActiveSubscription(
       }
 
       if (graceMs > nowMs && (shop.account_status === "grace_period" || (expMs > 0 && nowMs > expMs))) {
-        const sub = await getShopSubscriptionSnapshot(shopId);
-        return { ok: true, subscription: sub, warningHeader: "grace_period" };
+        const subResult = await fetchShopSubscriptionSnapshot(shopId);
+        if (subResult.status === "error") {
+          return { ok: false, response: subscriptionCheckFailedResponse() };
+        }
+        if (subResult.status === "not_found") {
+          return { ok: false, response: subscriptionNotFoundResponse() };
+        }
+        return { ok: true, subscription: subResult.snapshot, warningHeader: "grace_period" };
       }
 
       if (expMs > 0 && nowMs > expMs && graceMs <= nowMs && shop.account_status === "expired") {
@@ -164,13 +230,17 @@ export async function requireActiveSubscription(
       }
     }
   } catch {
-    // Fail-open to legacy subscription snapshot check below
+    return { ok: false, response: subscriptionCheckFailedResponse() };
   }
 
-  const sub = await getShopSubscriptionSnapshot(shopId);
-  if (!sub) {
-    return { ok: true, subscription: null };
+  const subResult = await fetchShopSubscriptionSnapshot(shopId);
+  if (subResult.status === "error") {
+    return { ok: false, response: subscriptionCheckFailedResponse() };
   }
+  if (subResult.status === "not_found") {
+    return { ok: false, response: subscriptionNotFoundResponse() };
+  }
+  const sub = subResult.snapshot;
 
   if (sub.status === "locked") {
     return {

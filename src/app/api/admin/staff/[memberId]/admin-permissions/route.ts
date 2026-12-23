@@ -69,7 +69,7 @@ export async function PATCH(
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
   await Promise.all([
-    evictRbacCache(target.user_id as string, access.shopId),
+    evictRbacCache({ userId: target.user_id as string, shopId: access.shopId }),
     ...Object.entries(patch).map(([key, nextVal]) =>
       recordPermissionLog({
         shopId: access.shopId,

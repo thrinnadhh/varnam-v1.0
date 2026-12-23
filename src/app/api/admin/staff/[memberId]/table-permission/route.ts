@@ -78,7 +78,7 @@ export async function PATCH(
       changedByRole: access.role,
       note: parsed.data.note ?? null,
     }),
-    evictRbacCache(target.user_id as string, access.shopId),
+    evictRbacCache({ userId: target.user_id as string, shopId: access.shopId }),
   ]);
 
   return NextResponse.json({ member: updated });

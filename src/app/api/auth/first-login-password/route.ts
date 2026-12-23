@@ -59,7 +59,9 @@ export async function POST(req: Request) {
   const role = normalizeStaffRole(primary?.role as string | undefined) ?? "salesperson";
 
   await Promise.all([
-    ...(memberships ?? []).map((m) => evictRbacCache(auth.user.id, m.shop_id as string)),
+    ...(memberships ?? []).map((m) =>
+      evictRbacCache({ userId: auth.user.id, shopId: m.shop_id as string })
+    ),
     ...(primary
       ? [
           recordAuditLog({

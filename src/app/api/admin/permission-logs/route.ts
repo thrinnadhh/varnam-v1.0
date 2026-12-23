@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireStaffAccess } from "@/lib/auth-guard";
-import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { createAdminSupabaseClient, resolveAdminUsersByIds } from "@/lib/supabase/admin";
 
 function toIstRangeIso(dateStr: string, endOfDay: boolean): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
@@ -65,18 +65,14 @@ export async function GET(req: Request) {
   const memberCodeMap = new Map(
     (members ?? []).map((m) => [m.user_id as string, (m.staff_code as string | null) ?? null])
   );
-  const userNameMap = new Map<string, string>();
-  try {
-    const { data: users } = await admin.auth.admin.listUsers({ perPage: 200 });
-    for (const u of users?.users ?? []) {
-      userNameMap.set(
-        u.id,
-        (u.user_metadata?.full_name as string | undefined) || u.email?.split("@")[0] || "Staff"
-      );
-    }
-  } catch {
-    // non-fatal
-  }
+  const userMap = await resolveAdminUsersByIds(admin, [
+    ...(members ?? []).map((m) => m.user_id as string),
+    ...(data ?? []).map((row) => row.target_user_id as string | null),
+    ...(data ?? []).map((row) => row.changed_by as string | null),
+  ]);
+  const userNameMap = new Map(
+    Array.from(userMap.entries()).map(([id, u]) => [id, u.name])
+  );
 
   const logs = (data ?? []).map((row) => ({
     ...row,

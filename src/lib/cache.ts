@@ -49,7 +49,13 @@ export async function evictSubscriptionCache(shopId: string): Promise<void> {
   await safeDel(cacheKeys.subShop(shopId));
 }
 
-export async function evictRbacCache(userId: string, shopId?: string | null): Promise<void> {
+export async function evictRbacCache({
+  userId,
+  shopId,
+}: {
+  userId: string;
+  shopId?: string | null;
+}): Promise<void> {
   const keys = [cacheKeys.rbacUser(userId)];
   if (shopId) {
     keys.push(cacheKeys.rbacMember(shopId, userId));
