@@ -3,6 +3,13 @@
 import { useState } from "react";
 import { Upload, Download, CheckCircle2, AlertCircle, Loader2, ArrowRight } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
+import { BulkPriceMathBar } from "@/components/intake/BulkPriceMathBar";
+import {
+  applyBulkPriceMath,
+  validateBulkPriceSpec,
+  type PriceMathOperator,
+  type PriceRoundingMode,
+} from "@/lib/pricing/bulk-math";
 
 const SYSTEM_FIELDS: Array<{
   key: string;
@@ -65,7 +72,11 @@ export function CsvImportWizard({ onOpenTaggingTable }: { onOpenTaggingTable: ()
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<Array<Record<string, string>>>([]);
+  const [originalRows, setOriginalRows] = useState<Array<Record<string, string>>>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [mathOp, setMathOp] = useState<PriceMathOperator>("*");
+  const [mathOperand, setMathOperand] = useState("");
+  const [mathRounding, setMathRounding] = useState<PriceRoundingMode>("nearest_1");
   const [autoAssignQr, setAutoAssignQr] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,8 +127,58 @@ export function CsvImportWizard({ onOpenTaggingTable }: { onOpenTaggingTable: ()
 
     setHeaders(parsed.headers);
     setRows(parsed.rows);
+    setOriginalRows(parsed.rows.map((r) => ({ ...r })));
     setMapping(autoMap);
     setStep(2);
+  }
+
+  const priceCol = mapping["retail_price"] || "";
+  const operandNum = Number(mathOperand);
+  const mathSpecValid =
+    Boolean(priceCol) &&
+    mathOperand.trim() !== "" &&
+    validateBulkPriceSpec({ operator: mathOp, operand: operandNum, rounding: mathRounding }) === null;
+
+  const mathPreview = rows.map((r) => {
+    const raw = priceCol ? Number((r[priceCol] || "").replace(/[₹,\s]/g, "")) : NaN;
+    if (!mathSpecValid || !Number.isFinite(raw)) return null;
+    return applyBulkPriceMath(raw, { operator: mathOp, operand: operandNum, rounding: mathRounding });
+  });
+  const invalidMathCount = mathSpecValid ? mathPreview.filter((p) => p && !p.ok).length : 0;
+
+  function applyCsvMath() {
+    if (!priceCol || !mathSpecValid || invalidMathCount > 0) return;
+    setRows((prev) =>
+      prev.map((row, idx) => {
+        const res = mathPreview[idx];
+        if (!res || !res.ok || res.value === null) return row;
+        return { ...row, [priceCol]: String(res.value) };
+      })
+    );
+    setMathOperand("");
+    setDryRun(null);
+  }
+
+  function resetCsvMath() {
+    setRows(originalRows.map((r) => ({ ...r })));
+    setMathOperand("");
+    setDryRun(null);
+  }
+
+  function downloadUpdatedCsv() {
+    const lines = [
+      headers.join(","),
+      ...rows.map((r) =>
+        headers.map((h) => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "varnam-updated-prices.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function runDryRun() {
@@ -312,6 +373,53 @@ export function CsvImportWizard({ onOpenTaggingTable }: { onOpenTaggingTable: ()
                   <Download className="h-3 w-3" /> Download Failed Rows CSV
                 </button>
               )}
+            </div>
+          )}
+
+          {priceCol && rows.length > 0 && (
+            <div className="space-y-2">
+              {mathSpecValid && (
+                <div className="overflow-x-auto rounded-xl border border-[#E4D7C5] bg-[#FAF6F0]/60 p-2.5 text-[11px]">
+                  <p className="mb-1.5 font-semibold text-[#1B2A4A]">
+                    Live Price Preview (first 5 rows):
+                  </p>
+                  <div className="space-y-1 font-mono tabular-nums">
+                    {rows.slice(0, 5).map((r, i) => {
+                      const prev = mathPreview[i];
+                      return (
+                        <div key={i} className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[#5C554E]">
+                            Row {i + 1}: {r[mapping["variant_name"]] || r[mapping["group_name"]] || "Item"}
+                          </span>
+                          <span className={prev?.ok ? "text-[#1F6E58] font-semibold" : "text-[#C84B31] font-semibold"}>
+                            ₹{r[priceCol]} → {prev?.ok ? `₹${prev.value}` : prev?.error || "Invalid"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <BulkPriceMathBar
+                selectedCount={rows.length}
+                unitLabel="CSV rows"
+                mode="csv"
+                operator={mathOp}
+                operand={mathOperand}
+                rounding={mathRounding}
+                invalidCount={invalidMathCount}
+                error={
+                  mathOperand.trim() !== ""
+                    ? validateBulkPriceSpec({ operator: mathOp, operand: operandNum, rounding: mathRounding })
+                    : null
+                }
+                onOperatorChange={setMathOp}
+                onOperandChange={setMathOperand}
+                onRoundingChange={setMathRounding}
+                onReset={resetCsvMath}
+                onDownloadCsv={downloadUpdatedCsv}
+                onApply={applyCsvMath}
+              />
             </div>
           )}
 

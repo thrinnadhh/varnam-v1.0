@@ -15,6 +15,7 @@ const provisionSchema = z.object({
   product_table_access: z.enum(["off", "read_only", "read_write"]).default("read_only"),
   date_of_joining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
   phone: z.string().trim().max(24).optional().nullable(),
+  departmentId: z.string().uuid().optional().nullable(),
 });
 
 function rolePrefix(role: "admin" | "billing_manager" | "salesperson"): string {
@@ -51,25 +52,22 @@ export async function POST(req: Request) {
 
   const admin = createAdminSupabaseClient();
 
-  // Enforce subscription staff-seat quota BEFORE creating auth user
-  if (subCheck.subscription) {
-    const { count: activeCount } = await admin
-      .from("shop_members")
-      .select("id", { count: "exact", head: true })
+  // Verify optional departmentId belongs to caller's shop
+  let verifiedDepartmentId: string | null = null;
+  if (input.departmentId) {
+    const { data: deptRow } = await admin
+      .from("shop_departments")
+      .select("id")
+      .eq("id", input.departmentId)
       .eq("shop_id", access.shopId)
-      .eq("is_active", true);
-
-    if ((activeCount ?? 0) >= subCheck.subscription.max_staff) {
+      .maybeSingle();
+    if (!deptRow) {
       return NextResponse.json(
-        {
-          error: {
-            code: "STAFF_QUOTA_EXCEEDED",
-            message: `Staff seat limit reached (${activeCount ?? 0} / ${subCheck.subscription.max_staff}). Upgrade your plan to add more staff.`,
-          },
-        },
-        { status: 409 }
+        { error: { code: "INVALID_DEPARTMENT", message: "Selected department does not exist in this shop." } },
+        { status: 400 }
       );
     }
+    verifiedDepartmentId = deptRow.id as string;
   }
 
   const email = input.email.toLowerCase();
@@ -117,6 +115,7 @@ export async function POST(req: Request) {
       product_table_access: input.product_table_access,
       date_of_joining: input.date_of_joining ?? new Date().toISOString().slice(0, 10),
       phone: input.phone ?? null,
+      department_id: verifiedDepartmentId,
       must_change_password: true,
       recruitment_status: isOwner ? "approved" : "pending_owner_approval",
       recruited_by: access.user.id,

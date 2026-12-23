@@ -5,6 +5,13 @@ import { Loader2, Plus, Sparkles, Archive } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { extractApiError } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
+import { BulkPriceMathBar } from "@/components/intake/BulkPriceMathBar";
+import {
+  applyBulkPriceMath,
+  validateBulkPriceSpec,
+  type PriceMathOperator,
+  type PriceRoundingMode,
+} from "@/lib/pricing/bulk-math";
 
 interface InventoryPayload {
   can_view_cost: boolean;
@@ -56,6 +63,13 @@ function InventoryScansInner() {
 
   const [addonName, setAddonName] = useState("");
   const [addonPrice, setAddonPrice] = useState("");
+
+  // Bulk Price Math Bar state
+  const [selectedVariantIds, setSelectedVariantIds] = useState<string[]>([]);
+  const [mathOp, setMathOp] = useState<PriceMathOperator>("*");
+  const [mathOperand, setMathOperand] = useState("");
+  const [mathRounding, setMathRounding] = useState<PriceRoundingMode>("nearest_1");
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -145,6 +159,54 @@ function InventoryScansInner() {
     }
   }
 
+  async function applyBulkPriceUpdate() {
+    const variants = data?.variants ?? [];
+    const selectedItemIds = variants
+      .filter((v) => selectedVariantIds.includes(v.id))
+      .flatMap((v) => (v.dress_items ?? []).map((it) => it.id));
+
+    if (selectedItemIds.length === 0) {
+      setError("Selected variants have no dress items to update.");
+      return;
+    }
+
+    setBulkBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/intake/products-table/bulk-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemIds: selectedItemIds.slice(0, 500),
+          operator: mathOp,
+          operand: Number(mathOperand),
+          rounding: mathRounding,
+          targetField: "selling_price",
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        updated_count?: number;
+        approval_status?: string;
+        error?: unknown;
+      } | null;
+      if (!res.ok) {
+        setError(extractApiError(body, "Bulk price update failed").message);
+        return;
+      }
+      setMsg(
+        `Updated ${body?.updated_count ?? 0} variant(s) (${body?.approval_status === "pending_approval" ? "sent to Approvals" : "Approved"}).`
+      );
+      setSelectedVariantIds([]);
+      setMathOperand("");
+      await load();
+    } catch {
+      setError("Network error during bulk price update.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div>
@@ -191,60 +253,153 @@ function InventoryScansInner() {
           <Loader2 className="h-4 w-4 animate-spin" /> Loading inventory analytics...
         </div>
       ) : tab === "stock" ? (
-        <div className="overflow-x-auto rounded-2xl border border-[var(--line)] bg-white">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--bg)] text-[11px] uppercase text-[var(--muted)]">
-              <tr>
-                <th className="px-4 py-2.5">Variant</th>
-                <th className="px-4 py-2.5">Stock</th>
-                <th className="px-4 py-2.5">Sale Price</th>
-                {data?.can_view_cost && <th className="px-4 py-2.5">Cost Price</th>}
-                <th className="px-4 py-2.5 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--line)]">
-              {(data?.variants ?? []).map((v) => {
-                const avail = (v.dress_items ?? []).filter((i) => i.status === "available").length;
-                return (
-                  <tr key={v.id} className={v.is_archived ? "opacity-50" : undefined}>
-                    <td className="px-4 py-2.5">
-                      <p className="font-semibold">{v.color_label}</p>
-                      <p className="font-mono text-[10px] text-[var(--muted)]">{v.dress_groups?.group_code}</p>
-                    </td>
-                    <td className="px-4 py-2.5 tabular-nums">{avail} avail</td>
-                    <td className="px-4 py-2.5 tabular-nums font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = prompt(`New sale price for ${v.color_label}:`, String(v.retail_price));
-                          if (next && Number(next) >= 0) void updatePrice(v.id, Number(next));
-                        }}
-                        className="underline decoration-dotted hover:text-[var(--accent)]"
-                      >
-                        {formatInr(v.retail_price)}
-                      </button>
-                    </td>
-                    {data?.can_view_cost && (
-                      <td className="px-4 py-2.5 tabular-nums text-[var(--muted)]">
-                        {v.cost_price != null ? formatInr(v.cost_price) : "—"}
+        <div className="space-y-3">
+          <div className="overflow-x-auto rounded-2xl border border-[var(--line)] bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--bg)] text-[11px] uppercase text-[var(--muted)]">
+                <tr>
+                  <th className="w-10 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all variants"
+                      checked={
+                        (data?.variants ?? []).length > 0 &&
+                        selectedVariantIds.length === (data?.variants ?? []).length
+                      }
+                      onChange={(e) =>
+                        setSelectedVariantIds(
+                          e.target.checked ? (data?.variants ?? []).map((v) => v.id) : []
+                        )
+                      }
+                      className="h-4 w-4 accent-[#1B2A4A]"
+                    />
+                  </th>
+                  <th className="px-4 py-2.5">Variant</th>
+                  <th className="px-4 py-2.5">Stock</th>
+                  <th className="px-4 py-2.5">Sale Price</th>
+                  {data?.can_view_cost && <th className="px-4 py-2.5">Cost Price</th>}
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--line)]">
+                {(data?.variants ?? []).map((v) => {
+                  const avail = (v.dress_items ?? []).filter((i) => i.status === "available").length;
+                  const checked = selectedVariantIds.includes(v.id);
+                  const operandNum = Number(mathOperand);
+                  const showPreview =
+                    checked &&
+                    mathOperand.trim() !== "" &&
+                    validateBulkPriceSpec({ operator: mathOp, operand: operandNum, rounding: mathRounding }) === null;
+                  const preview = showPreview
+                    ? applyBulkPriceMath(Number(v.retail_price), {
+                        operator: mathOp,
+                        operand: operandNum,
+                        rounding: mathRounding,
+                      })
+                    : null;
+                  return (
+                    <tr key={v.id} className={v.is_archived ? "opacity-50" : undefined}>
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${v.color_label}`}
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedVariantIds((prev) =>
+                              prev.includes(v.id) ? prev.filter((x) => x !== v.id) : [...prev, v.id]
+                            )
+                          }
+                          className="h-4 w-4 accent-[#1B2A4A]"
+                        />
                       </td>
-                    )}
-                    <td className="px-4 py-2.5 text-right">
-                      {!v.is_archived && (
+                      <td className="px-4 py-2.5">
+                        <p className="font-semibold">{v.color_label}</p>
+                        <p className="font-mono text-[10px] text-[var(--muted)]">{v.dress_groups?.group_code}</p>
+                      </td>
+                      <td className="px-4 py-2.5 tabular-nums">{avail} avail</td>
+                      <td className="px-4 py-2.5 tabular-nums font-semibold">
                         <button
                           type="button"
-                          onClick={() => void archiveVariant(v.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-rose-700"
+                          onClick={() => {
+                            const next = prompt(`New sale price for ${v.color_label}:`, String(v.retail_price));
+                            if (next && Number(next) >= 0) void updatePrice(v.id, Number(next));
+                          }}
+                          className="underline decoration-dotted hover:text-[var(--accent)]"
                         >
-                          <Archive className="h-3 w-3" /> Archive
+                          {formatInr(v.retail_price)}
                         </button>
+                        {preview && (
+                          <span
+                            className={`ml-2 font-mono text-[11px] ${
+                              preview.ok ? "text-[#1F6E58]" : "text-[#C84B31]"
+                            }`}
+                          >
+                            → {preview.ok && preview.value !== null ? formatInr(preview.value) : "Invalid"}
+                          </span>
+                        )}
+                      </td>
+                      {data?.can_view_cost && (
+                        <td className="px-4 py-2.5 tabular-nums text-[var(--muted)]">
+                          {v.cost_price != null ? formatInr(v.cost_price) : "—"}
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      <td className="px-4 py-2.5 text-right">
+                        {!v.is_archived && (
+                          <button
+                            type="button"
+                            onClick={() => void archiveVariant(v.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-rose-700"
+                          >
+                            <Archive className="h-3 w-3" /> Archive
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <BulkPriceMathBar
+            selectedCount={selectedVariantIds.length}
+            unitLabel="products"
+            mode="table"
+            operator={mathOp}
+            operand={mathOperand}
+            rounding={mathRounding}
+            busy={bulkBusy}
+            invalidCount={
+              mathOperand.trim() !== ""
+                ? (data?.variants ?? [])
+                    .filter((v) => selectedVariantIds.includes(v.id))
+                    .filter(
+                      (v) =>
+                        !applyBulkPriceMath(Number(v.retail_price), {
+                          operator: mathOp,
+                          operand: Number(mathOperand),
+                          rounding: mathRounding,
+                        }).ok
+                    ).length
+                : 0
+            }
+            error={
+              mathOperand.trim() !== ""
+                ? validateBulkPriceSpec({
+                    operator: mathOp,
+                    operand: Number(mathOperand),
+                    rounding: mathRounding,
+                  })
+                : null
+            }
+            onOperatorChange={setMathOp}
+            onOperandChange={setMathOperand}
+            onRoundingChange={setMathRounding}
+            onSelectAll={() => setSelectedVariantIds((data?.variants ?? []).map((v) => v.id))}
+            onClearSelection={() => setSelectedVariantIds([])}
+            onReset={() => setMathOperand("")}
+            onApply={() => void applyBulkPriceUpdate()}
+          />
         </div>
       ) : tab === "scans" ? (
         <div className="grid gap-4 lg:grid-cols-2">

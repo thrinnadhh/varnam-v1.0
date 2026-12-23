@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   LogOut,
   ShieldAlert,
+  FolderLock,
 } from "lucide-react";
 import { can, canAccessRoute, getLandingRouteForRole } from "@/lib/permissions";
 import { hasPermission } from "@/lib/rbac/permissions";
@@ -40,6 +41,7 @@ const ADMIN_LINKS = [
   { href: "/admin/finance", label: "Finance & GST", icon: FileText, perm: "view_invoices" as const },
   { href: "/admin/staff", label: "Staff & Audit", icon: Users, perm: "manage_floor_staff" as const },
   { href: "/admin/staff?tab=audit-logs", label: "Audit Logs", icon: FileText, perm: "manage_floor_staff" as const },
+  { href: "/admin/vault", label: "Vault", icon: FolderLock, perm: "manage_floor_staff" as const },
   { href: "/admin/settings", label: "Settings", icon: Settings, perm: "manage_settings" as const },
 ];
 

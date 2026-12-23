@@ -5,8 +5,10 @@ out
 .env.*
 .env.local
 .env.*.local
+.dev.vars
 tsconfig.tsbuildinfo
 .DS_Store
+tmp/
 tmp-verify-pdfs
 /dist/
 .vinext/

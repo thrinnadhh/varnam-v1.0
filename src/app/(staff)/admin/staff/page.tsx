@@ -18,6 +18,7 @@ import { PermissionLogsTable } from "@/components/admin/PermissionLogsTable";
 import { ProvisionStaffModal } from "@/components/admin/ProvisionStaffModal";
 import { SalespersonPerformancePanel } from "@/components/admin/SalespersonPerformancePanel";
 import { PendingRecruitsPanel } from "@/components/admin/PendingRecruitsPanel";
+import { DepartmentsPanel } from "@/components/admin/DepartmentsPanel";
 import {
   canManageTargetRole,
   getRoleDisplayLabel,
@@ -45,7 +46,7 @@ interface StaffMemberRow {
   created_at: string;
 }
 
-type StaffTab = "directory" | "recruits" | "performance" | "accountability" | "audit-logs" | "permission-logs";
+type StaffTab = "directory" | "departments" | "recruits" | "performance" | "accountability" | "audit-logs" | "permission-logs";
 
 function StaffManagementInner() {
   const { user } = useStaffSession();
@@ -65,6 +66,8 @@ function StaffManagementInner() {
       ? actorRole === "owner"
         ? "recruits"
         : "directory"
+      : rawTab === "departments"
+      ? "departments"
       : rawTab === "performance"
       ? "performance"
       : rawTab === "accountability"
@@ -319,6 +322,7 @@ function StaffManagementInner() {
         {(
           [
             ["directory", "Staff Members"],
+            ["departments", "Departments"],
             ...(actorRole === "owner" ? ([["recruits", "Pending Recruits (Owner)"]] as const) : []),
             ["performance", "Sales Performance"],
             ["accountability", "Accountability (30d)"],
@@ -340,6 +344,19 @@ function StaffManagementInner() {
           </button>
         ))}
       </div>
+
+      {tab === "departments" && (
+        <DepartmentsPanel
+          actorRole={actorRole}
+          allMembers={members.map((m) => ({
+            id: m.id,
+            name: m.name,
+            role: m.role,
+            email: m.email,
+          }))}
+          onMembersChanged={() => void loadMembers()}
+        />
+      )}
 
       {tab === "recruits" && actorRole === "owner" && (
         <PendingRecruitsPanel onChanged={() => void loadMembers()} />

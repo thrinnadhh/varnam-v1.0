@@ -10,6 +10,8 @@ import {
 } from "../src/lib/rbac/permissions";
 import { canAccessRoute } from "../src/lib/permissions";
 import { extractApiError } from "../src/lib/api/client";
+import { applyBulkPriceMath } from "../src/lib/pricing/bulk-math";
+import { normalizeIndianPhone, STARTER_DEPARTMENTS } from "../src/lib/departments/constants";
 
 console.log("=== RBAC Verification Suite ===");
 
@@ -168,5 +170,30 @@ assert.equal(canApprovePricesForMember("admin", false), false);
 assert.equal(canApprovePricesForMember("salesperson", true), false);
 assert.equal(canApprovePricesForMember("billing_manager", true), false);
 console.log("PASS: Public selling_price visible (no cost_price) & can_approve_prices enforcement");
+
+// 11. Vault route access (Owner & Admin only)
+assert.equal(canAccessRoute("owner", "/admin/vault"), true);
+assert.equal(canAccessRoute("admin", "/admin/vault"), true);
+assert.equal(canAccessRoute("salesperson", "/admin/vault"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/vault"), false);
+console.log("PASS: Vault route access (owner/admin only)");
+
+// 12. Bulk price math helper assertions
+assert.equal(applyBulkPriceMath(1000, { operator: "+", operand: 250, rounding: "nearest_1" }).value, 1250);
+assert.equal(applyBulkPriceMath(1000, { operator: "-", operand: 150, rounding: "nearest_1" }).value, 850);
+assert.equal(applyBulkPriceMath(1000, { operator: "*", operand: 1.155, rounding: "ceil_10" }).value, 1160);
+assert.equal(applyBulkPriceMath(1000, { operator: "*", operand: 1.12, rounding: "ceil_50" }).value, 1150);
+assert.equal(applyBulkPriceMath(100, { operator: "/", operand: 3, rounding: "exact_2" }).value, 33.33);
+assert.equal(applyBulkPriceMath(1000, { operator: "/", operand: 0, rounding: "nearest_1" }).ok, false);
+assert.equal(applyBulkPriceMath(100, { operator: "-", operand: 100, rounding: "nearest_1" }).ok, false);
+assert.equal(applyBulkPriceMath(100, { operator: "-", operand: 250, rounding: "nearest_1" }).ok, false);
+console.log("PASS: Bulk price math (+, -, *, /, div-by-zero, negative, rounding)");
+
+// 13. Departments constants & phone normalization
+assert.equal(STARTER_DEPARTMENTS.length >= 6, true);
+assert.equal(normalizeIndianPhone("+91 98400 12345"), "9840012345");
+assert.equal(normalizeIndianPhone("12345"), null);
+assert.equal(normalizeIndianPhone(""), null);
+console.log("PASS: Departments starter list & Indian phone normalization");
 
 console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

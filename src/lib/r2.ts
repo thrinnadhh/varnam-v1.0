@@ -1,4 +1,10 @@
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import crypto from "crypto";
 import { MAX_IMAGE_UPLOAD_BYTES } from "@/lib/media/constants";
@@ -116,4 +122,136 @@ export async function createPresignedUploadUrl(
   });
   const publicUrl = r2.publicBase ? `${r2.publicBase}/${key}` : `/${key}`;
   return { uploadUrl, publicUrl, key };
+}
+
+// ---------- Private Vault Storage Helpers (Never served via public URL) ----------
+
+export const VAULT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export const VAULT_ALLOWED_MIME_TO_EXT: Record<string, string[]> = {
+  "application/pdf": ["pdf"],
+  "image/jpeg": ["jpg", "jpeg"],
+  "image/png": ["png"],
+  "image/webp": ["webp"],
+  "text/csv": ["csv"],
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["xlsx"],
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["docx"],
+  "text/plain": ["txt"],
+};
+
+export const VAULT_INLINE_SAFE_MIMES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+export function sanitizeVaultFilename(raw: string): string {
+  const base = raw.split(/[/\\]/).pop() || "document";
+  return base
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, 120) || "document";
+}
+
+export function isAllowedVaultFile(filename: string, mimeType: string): boolean {
+  const allowedExts = VAULT_ALLOWED_MIME_TO_EXT[mimeType.toLowerCase()];
+  if (!allowedExts) return false;
+  const ext = filename.toLowerCase().split(".").pop() || "";
+  return allowedExts.includes(ext);
+}
+
+export function buildVaultStorageKey(
+  shopId: string,
+  folderId: string | null,
+  originalName: string
+): string {
+  const safeName = sanitizeVaultFilename(originalName);
+  const folderSeg = folderId || "root";
+  return `vault/${shopId}/${folderSeg}/${crypto.randomUUID()}-${safeName}`;
+}
+
+export async function createVaultPresignedUploadUrl(params: {
+  key: string;
+  contentType: string;
+  contentLength: number;
+  expiresIn?: number;
+}): Promise<{ uploadUrl: string; key: string }> {
+  const r2 = getR2Client();
+  if (!r2) {
+    throw new Error("Cloudflare R2 is not configured. Check R2_* environment variables.");
+  }
+  if (
+    !Number.isFinite(params.contentLength) ||
+    params.contentLength <= 0 ||
+    params.contentLength > VAULT_MAX_BYTES
+  ) {
+    throw new Error("Vault file exceeds 10 MB limit.");
+  }
+
+  const command = new PutObjectCommand({
+    Bucket: r2.bucket,
+    Key: params.key,
+    ContentType: params.contentType,
+    ContentLength: params.contentLength,
+    CacheControl: "private, no-store",
+  });
+
+  const uploadUrl = await getSignedUrl(r2.client, command, {
+    expiresIn: params.expiresIn ?? 300,
+    signableHeaders: new Set(["content-length", "content-type"]),
+  });
+  return { uploadUrl, key: params.key };
+}
+
+export async function createVaultPresignedDownloadUrl(params: {
+  key: string;
+  originalName: string;
+  mimeType: string;
+  inline?: boolean;
+  expiresIn?: number;
+}): Promise<string> {
+  const r2 = getR2Client();
+  if (!r2) {
+    throw new Error("Cloudflare R2 is not configured. Check R2_* environment variables.");
+  }
+  const safeName = sanitizeVaultFilename(params.originalName);
+  const useInline = Boolean(params.inline && VAULT_INLINE_SAFE_MIMES.has(params.mimeType));
+  const command = new GetObjectCommand({
+    Bucket: r2.bucket,
+    Key: params.key,
+    ResponseContentType: params.mimeType,
+    ResponseContentDisposition: `${useInline ? "inline" : "attachment"}; filename="${safeName}"`,
+  });
+  return getSignedUrl(r2.client, command, { expiresIn: params.expiresIn ?? 60 });
+}
+
+export async function headR2Object(
+  key: string
+): Promise<{ exists: boolean; contentLength?: number; contentType?: string }> {
+  const r2 = getR2Client();
+  if (!r2) {
+    throw new Error("Cloudflare R2 is not configured. Check R2_* environment variables.");
+  }
+  try {
+    const res = await r2.client.send(
+      new HeadObjectCommand({ Bucket: r2.bucket, Key: key })
+    );
+    return {
+      exists: true,
+      contentLength: res.ContentLength,
+      contentType: res.ContentType,
+    };
+  } catch {
+    return { exists: false };
+  }
+}
+
+export async function deleteFromR2(key: string): Promise<void> {
+  const r2 = getR2Client();
+  if (!r2) {
+    throw new Error("Cloudflare R2 is not configured. Check R2_* environment variables.");
+  }
+  await r2.client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: key }));
 }

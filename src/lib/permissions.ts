@@ -125,6 +125,9 @@ export function canAccessRoute(state: EffectiveAccessState | string, pathname: s
   if (pathname.startsWith("/admin/staff")) {
     return hasPermission(eff, "staff:manage_branch") || hasPermission(eff, "staff:manage_admins");
   }
+  if (pathname === "/admin/vault" || pathname.startsWith("/admin/vault/")) {
+    return eff === "owner" || eff === "admin";
+  }
   if (pathname.startsWith("/admin/settings")) {
     return hasPermission(eff, "settings:shop_ops_edit") || hasPermission(eff, "settings:shop_edit");
   }

@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     admin
       .from("dress_items")
       .select(
-        "id, variant_id, size_code, shelf_note, active_qr_tag_id, status, created_at, qr_tags(id, display_code, tag_code, short_token, status, needs_print), design_variants(id, group_id, color_label, image_urls, retail_price, cost_price, is_archived, dress_groups(id, group_code, title))"
+        "id, variant_id, size_code, shelf_note, active_qr_tag_id, status, created_at, qr_tags(id, display_code, tag_code, short_token, status, needs_print), design_variants(id, group_id, color_label, image_urls, retail_price, cost_price, is_archived, dress_groups!design_variants_group_id_fkey(id, group_code, title))"
       )
       .eq("shop_id", access.shopId)
       .not("status", "in", '("sold","damaged")')
