@@ -100,26 +100,26 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
   ].filter((t) => t.show);
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg)]">
+    <div className="flex min-h-screen bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)]">
       {isAdminLayout && (
         <aside
           className={cn(
-            "no-print hidden lg:flex lg:flex-col border-r border-[var(--line)] bg-white transition-all",
+            "no-print hidden lg:flex lg:flex-col border-r border-white/10 bg-[var(--bg-sidebar,#0B1B3D)] text-[var(--sidebar-text,#E2E8F0)] transition-all",
             collapsed ? "w-18" : "w-60"
           )}
         >
-          <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-4">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-4">
             {!collapsed && (
-              <Link href="/admin" className="flex items-center gap-2 font-bold text-[var(--accent)]">
+              <Link href="/admin" className="flex items-center gap-2 font-bold text-[var(--sidebar-active,#D97706)]">
                 <QrCode className="h-5 w-5" />
-                Varnam
+                <span className="text-[var(--sidebar-text,#E2E8F0)]">Varnam</span>
               </Link>
             )}
             <button
               type="button"
               onClick={() => setCollapsed((v) => !v)}
               aria-label="Toggle sidebar"
-              className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-neutral-100"
+              className="rounded-lg p-1.5 text-[var(--sidebar-text,#E2E8F0)]/70 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]"
             >
               {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
@@ -136,8 +136,8 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                   className={cn(
                     "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition",
                     active
-                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "text-[var(--muted)] hover:bg-neutral-50 hover:text-[var(--ink)]"
+                      ? "bg-[var(--sidebar-active,#D97706)] text-white shadow-sm"
+                      : "text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]"
                   )}
                 >
                   <item.icon className="h-4 w-4 shrink-0" />
@@ -147,31 +147,31 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
             })}
 
             {!collapsed && (
-              <div className="mt-6 border-t border-[var(--line)] pt-4 space-y-1">
-                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              <div className="mt-6 border-t border-white/10 pt-4 space-y-1">
+                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[var(--sidebar-text,#E2E8F0)]/55">
                   Floor Tools
                 </p>
-                <Link href="/scan" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--muted)] hover:bg-neutral-50 hover:text-[var(--ink)]">
+                <Link href="/scan" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]">
                   <QrCode className="h-4 w-4" /> Floor Scanner
                 </Link>
-                <Link href="/intake" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--muted)] hover:bg-neutral-50 hover:text-[var(--ink)]">
+                <Link href="/intake" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]">
                   <PlusCircle className="h-4 w-4" /> Rapid Intake
                 </Link>
-                <Link href="/billing" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--muted)] hover:bg-neutral-50 hover:text-[var(--ink)]">
+                <Link href="/billing" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]">
                   <ReceiptIndianRupee className="h-4 w-4" /> Counter Billing
                 </Link>
               </div>
             )}
           </nav>
 
-          <div className="border-t border-[var(--line)] p-3">
+          <div className="border-t border-white/10 p-3">
             <button
               type="button"
               onClick={async () => {
                 await createClient().auth.signOut().catch(() => {});
                 router.push("/login");
               }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--muted)] hover:bg-neutral-50 hover:text-red-700"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-rose-200"
             >
               <LogOut className="h-4 w-4 shrink-0" />
               {!collapsed && "Sign Out"}
@@ -181,15 +181,15 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[var(--line)] bg-white/95 px-4 backdrop-blur lg:px-6">
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 px-4 backdrop-blur lg:px-6">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Link href={getLandingRouteForRole(role)} className="inline-flex items-center gap-1.5 font-bold text-[var(--accent)] lg:hidden">
+            <Link href={getLandingRouteForRole(role)} className="inline-flex items-center gap-1.5 font-bold text-[var(--accent-action,#D97706)] lg:hidden">
               <QrCode className="h-5 w-5" />
             </Link>
             {canSwitchBranch ? (
               <BranchSwitcher />
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--bg)] px-3 py-1 text-xs font-mono font-semibold text-[var(--ink)]">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border,#E6DDD0)] bg-[var(--bg-canvas,#FAF8F5)] px-3 py-1 text-xs font-mono font-semibold text-[var(--primary-text,#0B1B3D)]">
                 {user.shopCode}
               </span>
             )}
@@ -205,7 +205,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                 {pendingCount} Unclip
               </Link>
             )}
-            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent)]">
+            <span className="rounded-full bg-[var(--accent-action,#D97706)]/12 px-2.5 py-1 text-[11px] font-bold text-[var(--accent-action,#D97706)]">
               {formatRoleLabel(role)}
             </span>
           </div>
@@ -215,16 +215,16 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           {allowed ? (
             children
           ) : (
-            <div className="mx-auto mt-10 max-w-md rounded-3xl border border-rose-200 bg-white p-7 text-center shadow-sm">
+            <div className="mx-auto mt-10 max-w-md rounded-3xl border border-rose-200 bg-[var(--card-bg,#FFFFFF)] p-7 text-center shadow-sm">
               <ShieldAlert className="mx-auto h-10 w-10 text-rose-600" />
-              <h1 className="mt-3 text-lg font-bold text-[var(--ink)]">Access Restricted</h1>
+              <h1 className="mt-3 text-lg font-bold text-[var(--primary-text,#0B1B3D)]">Access Restricted</h1>
               <p className="mt-1 text-xs text-[var(--muted)]">
                 Your role (<strong>{formatRoleLabel(role)}</strong>) cannot access{" "}
                 <code className="rounded bg-neutral-100 px-1 py-0.5">{pathname}</code>.
               </p>
               <Link
                 href={getLandingRouteForRole(role)}
-                className="mt-5 inline-flex min-h-[48px] items-center justify-center rounded-xl bg-[var(--accent)] px-6 text-sm font-semibold text-white"
+                className="mt-5 inline-flex min-h-[48px] items-center justify-center rounded-xl bg-[var(--accent-action,#D97706)] px-6 text-sm font-semibold text-white"
               >
                 Go to Your Home Screen
               </Link>
@@ -232,7 +232,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           )}
         </main>
 
-        <nav className={cn("no-print fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--line)] bg-white/95 backdrop-blur", isAdminLayout ? "lg:hidden" : "md:hidden")}>
+        <nav className={cn("no-print fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 backdrop-blur", isAdminLayout ? "lg:hidden" : "md:hidden")}>
           <div className="grid px-2 py-1" style={{ gridTemplateColumns: `repeat(${Math.max(1, bottomTabs.length)}, minmax(0, 1fr))` }}>
             {bottomTabs.map((t) => {
               const active = pathname === t.href || (t.href !== "/scan" && pathname.startsWith(t.href));
@@ -242,7 +242,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                   href={t.href}
                   className={cn(
                     "flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold",
-                    active ? "text-[var(--accent)]" : "text-[var(--muted)]"
+                    active ? "text-[var(--accent-action,#D97706)]" : "text-[var(--muted)]"
                   )}
                 >
                   <t.icon className="h-5 w-5" />
