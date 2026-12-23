@@ -264,6 +264,11 @@ export function CustomerFloorView({
                   isOverride={heroVariant.is_price_override}
                   className="text-xl"
                 />
+                {heroVariant.approval_status === "pending_approval" && (
+                  <p className="mt-1 text-[10px] font-medium text-amber-800">
+                    Price confirmation at counter
+                  </p>
+                )}
                 {heroVariant.is_price_override && heroVariant.retail_price !== null && (
                   <span className="mt-1 block">
                     <StatusBadge status="low_stock" label="Special Price" />

@@ -16,6 +16,7 @@ interface ProductCard {
   color_label: string;
   material: string | null;
   retail_price: number;
+  approval_status?: string;
   primary_photo_url: string | null;
   sizes: Array<{ size_code: string; available_count: number }>;
   available_count: number;
@@ -170,6 +171,11 @@ function AllProductsInner() {
                   </p>
                   <p className="truncate text-xs font-semibold text-[#1C1917]">{p.color_label}</p>
                   <p className="text-xs font-bold tabular-nums">{formatInr(p.retail_price)}</p>
+                  {p.approval_status === "pending_approval" && (
+                    <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                      Pending Approval
+                    </span>
+                  )}
                   <div className="flex flex-wrap gap-1 pt-0.5">
                     {p.sizes.slice(0, 4).map((s) => (
                       <span

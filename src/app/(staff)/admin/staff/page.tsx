@@ -108,6 +108,7 @@ function StaffManagementInner() {
   const [password, setPassword] = useState("");
   const [newRole, setNewRole] = useState<StaffRole>("salesperson");
   const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [provisionOpen, setProvisionOpen] = useState(false);
 
   const allowedNewRoles = STAFF_ROLES.filter((r) => canManageTargetRole(actorRole, r));
@@ -222,18 +223,31 @@ function StaffManagementInner() {
   ) {
     setError(null);
     setToast(null);
-    const res = await fetch(`/api/admin/staff/${member.id}/admin-permissions`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [flag]: nextVal }),
-    });
-    const d = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setError(d.error || "Failed to toggle admin permission");
-      return;
+    setBusyId(member.id);
+    try {
+      const res = await fetch(`/api/admin/staff/${member.id}/admin-permissions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [flag]: nextVal }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: unknown };
+      if (!res.ok) {
+        const msg =
+          typeof d.error === "string"
+            ? d.error
+            : d.error && typeof d.error === "object" && "message" in d.error
+            ? String((d.error as { message?: unknown }).message ?? "")
+            : "";
+        setError(msg || "Failed to toggle admin permission");
+        return;
+      }
+      setToast(`Updated ${member.name}'s ${flag.replace(/_/g, " ")} → ${nextVal ? "ON" : "OFF"}.`);
+      await loadMembers();
+    } catch {
+      setError("Network error while updating admin permission.");
+    } finally {
+      setBusyId(null);
     }
-    setToast(`Updated ${member.name}'s ${flag.replace(/_/g, " ")} → ${nextVal ? "ON" : "OFF"}.`);
-    await loadMembers();
   }
 
   async function updateTableAccess(
@@ -487,16 +501,19 @@ function StaffManagementInner() {
                                   {(
                                     [
                                       ["can_update_bills", "Bills", m.can_update_bills ?? true],
-                                      ["can_approve_prices", "Prices", m.can_approve_prices ?? true],
+                                      ["can_approve_prices", "Approve Prices", m.can_approve_prices ?? true],
                                       ["can_update_permissions", "Perms", m.can_update_permissions ?? true],
                                     ] as const
                                   ).map(([flag, lbl, on]) => (
                                     <button
                                       key={flag}
                                       type="button"
+                                      role="switch"
+                                      aria-checked={on}
+                                      disabled={busyId === m.id}
                                       onClick={() => void toggleAdminFlag(m, flag, !on)}
                                       title={`Toggle ${lbl} for ${m.name}`}
-                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition disabled:opacity-50 ${
                                         on
                                           ? "bg-emerald-100 text-emerald-900"
                                           : "bg-rose-100 text-rose-800 line-through"

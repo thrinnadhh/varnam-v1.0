@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Download, Loader2, ExternalLink, Wallet } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
+import { extractApiError } from "@/lib/api/client";
 import { Can } from "@/components/rbac/Can";
 import { formatInr } from "@/lib/billing-math";
 
@@ -47,9 +48,11 @@ function FinanceGstInner() {
   const [dCard, setDCard] = useState("0");
   const [notes, setNotes] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [lRes, rRes] = await Promise.all([
         fetch(`/api/admin/finance/ledger?q=${encodeURIComponent(q)}`, { cache: "no-store" }),
@@ -58,6 +61,9 @@ function FinanceGstInner() {
       if (lRes.ok) {
         const ld = (await lRes.json()) as { invoices?: typeof ledger };
         setLedger(ld.invoices ?? []);
+      } else {
+        const body = await lRes.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load invoice ledger").message);
       }
       if (rRes.ok) {
         const rd = (await rRes.json()) as {
@@ -66,7 +72,12 @@ function FinanceGstInner() {
         };
         setRecons(rd.reconciliations ?? []);
         if (rd.store_credit) setCredit(rd.store_credit);
+      } else {
+        const body = await rRes.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load reconciliations").message);
       }
+    } catch {
+      setError("Network error while loading finance data");
     } finally {
       setLoading(false);
     }
@@ -78,21 +89,30 @@ function FinanceGstInner() {
 
   async function submitShiftClose(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/admin/finance/reconciliations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shift_date: shiftDate,
-        declared_cash: Number(dCash || 0),
-        declared_upi: Number(dUpi || 0),
-        declared_card: Number(dCard || 0),
-        notes: notes || undefined,
-      }),
-    });
-    if (res.ok) {
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/finance/reconciliations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shift_date: shiftDate,
+          declared_cash: Number(dCash || 0),
+          declared_upi: Number(dUpi || 0),
+          declared_card: Number(dCard || 0),
+          notes: notes || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to record shift close").message);
+        return;
+      }
       setMsg("Shift close recorded.");
       setNotes("");
       await load();
+    } catch {
+      setError("Network error while recording shift close");
     }
   }
 
@@ -104,6 +124,11 @@ function FinanceGstInner() {
           Invoice ledger, counter shift reconciliation, store credit liability &amp; CA/Tally exports.
         </p>
       </div>
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+          {error}
+        </div>
+      )}
 
       <div className="inline-flex flex-wrap rounded-xl border border-[var(--line)] bg-white p-1">
         {(

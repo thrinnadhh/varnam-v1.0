@@ -19,6 +19,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { formatInr, round2 } from "@/lib/billing-math";
+import { extractApiError } from "@/lib/api/client";
 import { useToast } from "@/components/layout/ToastProvider";
 import { CashflowPanel } from "@/components/billing/CashflowPanel";
 import { ReturnsBillsPanel } from "@/components/billing/ReturnsBillsPanel";
@@ -374,6 +375,7 @@ export default function BillingPage() {
       const remainingAfterCredit = round2(Math.max(0, grandTotal - creditUsed));
 
       const payments: Array<{ method: "upi" | "cash" | "store_credit"; amount: number }> = [];
+      let effectivePayMode: "upi" | "cash" | "upi_cash" | "store_credit" = payMode;
       if (creditUsed > 0) {
         payments.push({ method: "store_credit", amount: creditUsed });
       }
@@ -387,7 +389,11 @@ export default function BillingPage() {
           const adjCash = round2(Math.max(0, remainingAfterCredit - adjUpi));
           if (adjUpi > 0) payments.push({ method: "upi", amount: adjUpi });
           if (adjCash > 0) payments.push({ method: "cash", amount: adjCash });
+          if (adjUpi > 0 && adjCash <= 0) effectivePayMode = "upi";
+          else if (adjCash > 0 && adjUpi <= 0) effectivePayMode = "cash";
         }
+      } else if (creditUsed > 0) {
+        effectivePayMode = "store_credit";
       }
 
       const res = await fetch("/api/billing/checkout", {
@@ -407,7 +413,7 @@ export default function BillingPage() {
           discount_amount: manualDiscountAmount,
           coupon_code: appliedCoupon?.code ?? null,
           salesperson_id: salespersonId || null,
-          payment_mode: payMode,
+          payment_mode: effectivePayMode,
           unclip_immediately: unclipImmediately,
           items: cart.map((l) => ({
             dress_item_id: l.dress_item_id,
@@ -421,15 +427,17 @@ export default function BillingPage() {
           payments,
         }),
       });
-      const json = (await res.json()) as {
-        error?: string;
+      const json = (await res.json().catch(() => null)) as {
+        error?: unknown;
         transaction_id?: string;
         invoice_number?: string;
         receipt_url?: string;
         grand_total?: number;
         pending_unclip_tags?: Array<{ tag_id?: string; qr_tag_id?: string; tag_code: string }>;
-      };
-      if (!res.ok) throw new Error(json.error || "Checkout failed");
+      } | null;
+      if (!res.ok || !json) {
+        throw new Error(extractApiError(json, "Checkout failed").message);
+      }
 
       // Rotate idempotency key only after checkout succeeds
       if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -472,14 +480,21 @@ export default function BillingPage() {
   }
 
   async function handleUnclipSingle(tagId: string, tagCode: string) {
-    const res = await fetch("/api/qr/unclip", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qr_tag_ids: [tagId] }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/qr/unclip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qr_tag_ids: [tagId] }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, `Failed to unclip tag ${tagCode}`).message);
+        return;
+      }
       pushToast(`Freed tag ${tagCode}`);
       void loadCounterPulse();
+    } catch {
+      setError(`Network error while unclipping tag ${tagCode}`);
     }
   }
 

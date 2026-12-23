@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, Sparkles, Archive } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
+import { extractApiError } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
 
 interface InventoryPayload {
@@ -51,15 +52,24 @@ function InventoryScansInner() {
   const [data, setData] = useState<InventoryPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const [addonName, setAddonName] = useState("");
   const [addonPrice, setAddonPrice] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/admin/inventory/analytics", { cache: "no-store" });
-      if (res.ok) setData((await res.json()) as InventoryPayload);
+      if (res.ok) {
+        setData((await res.json()) as InventoryPayload);
+      } else {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load inventory analytics").message);
+      }
+    } catch {
+      setError("Network error while loading inventory analytics");
     } finally {
       setLoading(false);
     }
@@ -70,41 +80,68 @@ function InventoryScansInner() {
   }, [load]);
 
   async function updatePrice(variantId: string, retail_price: number) {
-    const res = await fetch("/api/admin/inventory/bulk-price", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ updates: [{ variant_id: variantId, retail_price }] }),
-    });
-    if (res.ok) {
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/inventory/bulk-price", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: [{ variant_id: variantId, retail_price }] }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to update price").message);
+        return;
+      }
       setMsg("Price updated & logged to Audit Log.");
       await load();
+    } catch {
+      setError("Network error while updating price");
     }
   }
 
   async function archiveVariant(variantId: string) {
-    const res = await fetch("/api/admin/inventory/bulk-price", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ updates: [{ variant_id: variantId, is_archived: true }] }),
-    });
-    if (res.ok) {
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/inventory/bulk-price", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: [{ variant_id: variantId, is_archived: true }] }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to archive variant").message);
+        return;
+      }
       setMsg("Variant archived.");
       await load();
+    } catch {
+      setError("Network error while archiving variant");
     }
   }
 
   async function addAddon(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/admin/inventory/bulk-price", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: addonName.trim(), price: Number(addonPrice || 0) }),
-    });
-    if (res.ok) {
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/inventory/bulk-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: addonName.trim(), price: Number(addonPrice || 0) }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to save service add-on").message);
+        return;
+      }
       setAddonName("");
       setAddonPrice("");
       setMsg("Service add-on saved.");
       await load();
+    } catch {
+      setError("Network error while saving service add-on");
     }
   }
 
@@ -116,6 +153,11 @@ function InventoryScansInner() {
           Bulk pricing, Scan-to-Sale intelligence, dead stock aging &amp; non-QR service add-ons.
         </p>
       </div>
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+          {error}
+        </div>
+      )}
 
       <div className="inline-flex rounded-xl border border-[var(--line)] bg-white p-1">
         {(

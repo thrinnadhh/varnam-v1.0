@@ -49,6 +49,12 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
   const { user, role, loading } = useStaffSession();
   const [collapsed, setCollapsed] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setActiveTab(new URLSearchParams(window.location.search).get("tab"));
+  }, [pathname]);
 
   useEffect(() => {
     if (!role || !hasPermission(role, "billing:unclip_tag")) {
@@ -88,11 +94,11 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
   }
 
   const isAdminLayout = role === "owner" || role === "admin";
-  if (role === "salesperson") {
-    return <SalesShell>{children}</SalesShell>;
-  }
   const canSwitchBranch = hasPermission(role, "branch:switch_all");
   const allowed = canAccessRoute(role, pathname);
+  if (role === "salesperson" && allowed) {
+    return <SalesShell>{children}</SalesShell>;
+  }
 
   const bottomTabs = [
     { href: "/scan", label: "Scan", icon: QrCode, show: true },
@@ -131,9 +137,21 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <nav className="flex-1 space-y-1 p-3">
-            {ADMIN_LINKS.filter((l) => can(role, l.perm)).map((item) => {
+            {ADMIN_LINKS.filter((l) => {
+              if (!can(role, l.perm)) return false;
+              if (l.href === "/admin/approvals" && role === "admin" && user.canApprovePrices === false) {
+                return false;
+              }
+              return true;
+            }).map((item) => {
               const active =
-                item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
+                item.href === "/admin"
+                  ? pathname === "/admin"
+                  : item.href === "/admin/staff?tab=audit-logs"
+                  ? pathname === "/admin/staff" && activeTab === "audit-logs"
+                  : item.href === "/admin/staff"
+                  ? pathname.startsWith("/admin/staff") && activeTab !== "audit-logs"
+                  : pathname.startsWith(item.href);
               return (
                 <Link
                   key={item.href}

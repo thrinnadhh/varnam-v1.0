@@ -19,6 +19,7 @@ export interface StaffSessionUser {
   branchId: string;
   role: StaffRole;
   isActive: boolean;
+  canApprovePrices?: boolean;
   permissions: Permission[];
   defaultHome: string;
 }

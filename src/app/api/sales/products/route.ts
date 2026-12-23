@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   const { data: variants, error } = await admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, dress_groups(id, group_code, title, category, fabric_note, base_price), dress_items(id, size_code, status, shelf_note, qr_tags(display_code, short_token))"
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, approval_status, dress_groups(id, group_code, title, category, fabric_note, base_price), dress_items(id, size_code, status, shelf_note, qr_tags(display_code, short_token))"
     )
     .eq("shop_id", access.shopId)
     .eq("is_archived", false)
@@ -91,6 +91,7 @@ export async function GET(req: Request) {
         color_label: v.color_label,
         material: material || null,
         retail_price: Number(v.retail_price ?? 0),
+        approval_status: (v as { approval_status?: string }).approval_status ?? "approved",
         primary_photo_url: Array.isArray(v.image_urls) ? (v.image_urls[0] ?? null) : null,
         image_urls: Array.isArray(v.image_urls) ? v.image_urls : [],
         sizes,

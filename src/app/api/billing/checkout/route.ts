@@ -119,6 +119,7 @@ export async function POST(req: Request) {
       p_shop_id: access.shopId,
       p_payload: {
         ...parsed.data,
+        branch_id: access.branchId ?? access.shopId,
         bill_discount_amount: parsed.data.discount_amount,
       },
       p_actor_id: access.user.id,

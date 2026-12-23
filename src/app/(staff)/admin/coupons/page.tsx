@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extractApiError } from "@/lib/api/client";
 import { TicketPercent, Plus, Loader2, Trash2, CheckCircle2, AlertCircle, Power } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { formatInr } from "@/lib/billing-math";
@@ -93,17 +94,37 @@ function CouponsInner() {
   }
 
   async function toggleActive(c: CouponRow) {
-    await fetch(`/api/admin/coupons/${c.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_active: !c.is_active }),
-    });
-    await load();
+    setErr(null);
+    try {
+      const res = await fetch(`/api/admin/coupons/${c.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: !c.is_active }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setErr(extractApiError(body, "Failed to update coupon status").message);
+        return;
+      }
+      await load();
+    } catch {
+      setErr("Network error while updating coupon");
+    }
   }
 
   async function removeCoupon(c: CouponRow) {
-    await fetch(`/api/admin/coupons/${c.id}`, { method: "DELETE" });
-    await load();
+    setErr(null);
+    try {
+      const res = await fetch(`/api/admin/coupons/${c.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setErr(extractApiError(body, "Failed to delete coupon").message);
+        return;
+      }
+      await load();
+    } catch {
+      setErr("Network error while deleting coupon");
+    }
   }
 
   return (

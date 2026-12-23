@@ -37,6 +37,7 @@ export interface CachedRbacMember {
   role: StaffRole;
   is_active: boolean;
   must_change_password?: boolean;
+  can_approve_prices?: boolean;
   shop: GuardedShopInfo;
 }
 
@@ -92,7 +93,7 @@ async function fetchMembershipFromDb(
   let query = supabase
     .from("shop_members")
     .select(
-      "user_id, shop_id, branch_id, role, is_active, must_change_password, shops(id, shop_code, name, billing_mode, is_tax_inclusive, show_public_prices, max_discount_pct)"
+      "user_id, shop_id, branch_id, role, is_active, must_change_password, can_approve_prices, shops(id, shop_code, name, billing_mode, is_tax_inclusive, show_public_prices, max_discount_pct)"
     )
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
@@ -119,6 +120,12 @@ async function fetchMembershipFromDb(
     role,
     is_active: Boolean(row.is_active),
     must_change_password: Boolean((row as { must_change_password?: boolean }).must_change_password),
+    can_approve_prices:
+      role === "owner"
+        ? true
+        : role === "admin"
+        ? (row as { can_approve_prices?: boolean | null }).can_approve_prices !== false
+        : false,
     shop,
   };
 }
@@ -306,6 +313,12 @@ export function buildAuthMePayload(access: StaffAccessContext) {
     role: access.role,
     isActive: access.member.is_active,
     mustChangePassword: Boolean(access.member.must_change_password),
+    canApprovePrices:
+      access.role === "owner"
+        ? true
+        : access.role === "admin"
+        ? access.member.can_approve_prices !== false
+        : false,
     permissions: getPermissionsForRole(access.role),
     defaultHome: access.member.must_change_password
       ? "/change-password"

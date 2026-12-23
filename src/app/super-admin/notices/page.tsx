@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extractApiError } from "@/lib/api/client";
 import { Bell, Loader2, Send, CheckCircle2 } from "lucide-react";
 
 interface NoticeRule {
@@ -41,10 +42,17 @@ export default function SuperAdminNoticesPage() {
         fetch("/api/super-admin/notices/rules", { cache: "no-store" }),
         fetch("/api/super-admin/notices", { cache: "no-store" }),
       ]);
+      if (!r1.ok || !r2.ok) {
+        const body = await (!r1.ok ? r1 : r2).json().catch(() => null);
+        setMsg(extractApiError(body, "Failed to load notices or reminder rules").message);
+        return;
+      }
       const j1 = (await r1.json()) as { rules?: NoticeRule[] };
       const j2 = (await r2.json()) as { notices?: NoticeRow[] };
       setRules(j1.rules ?? []);
       setNotices(j2.notices ?? []);
+    } catch {
+      setMsg("Network error while loading notices");
     } finally {
       setLoading(false);
     }
@@ -79,12 +87,22 @@ export default function SuperAdminNoticesPage() {
   }
 
   async function toggleRule(rule: NoticeRule) {
-    await fetch("/api/super-admin/notices/rules", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: rule.id, is_enabled: !rule.is_enabled }),
-    });
-    await load();
+    setMsg(null);
+    try {
+      const r = await fetch("/api/super-admin/notices/rules", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: rule.id, is_enabled: !rule.is_enabled }),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        setMsg(extractApiError(body, "Failed to toggle reminder rule").message);
+        return;
+      }
+      await load();
+    } catch {
+      setMsg("Network error while updating reminder rule");
+    }
   }
 
   if (loading) {

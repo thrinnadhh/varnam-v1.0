@@ -192,6 +192,21 @@ export function canManageTargetRole(
   return false;
 }
 
+/**
+ * Authoritative check for approving/rejecting product selling prices.
+ *  - owner: always allowed
+ *  - admin: allowed unless `can_approve_prices === false`
+ *  - salesperson / billing_manager: never allowed
+ */
+export function canApprovePricesForMember(
+  role: EffectiveAccessState | null | undefined,
+  canApprovePrices?: boolean | null
+): boolean {
+  if (role === "owner") return true;
+  if (role === "admin") return canApprovePrices !== false;
+  return false;
+}
+
 export function getRoleDisplayLabel(role: EffectiveAccessState | string | null | undefined): string {
   switch (role) {
     case "owner":

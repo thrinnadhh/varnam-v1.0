@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
+import { requireActiveSubscription } from "@/lib/subscription-guard";
 import { invalidateInventoryCache } from "@/lib/cache";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
@@ -18,6 +19,9 @@ const voidSchema = z.object({
 export async function POST(req: Request) {
   const guard = await requireStaffAccess(req, "billing:void_invoice");
   if (!guard.ok) return guard.response;
+
+  const subCheck = await requireActiveSubscription(guard.access.shopId);
+  if (!subCheck.ok) return subCheck.response;
 
   if (guard.access.role === "admin") {
     const admin = createAdminSupabaseClient();
@@ -57,11 +61,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }
 
-    const voidResult = (data ?? {}) as { transaction_id?: string; invoice_number?: string };
+    const voidResult = (data ?? {}) as {
+      transaction_id?: string;
+      invoice_number?: string;
+      short_tokens?: string[];
+      variant_ids?: string[];
+      group_ids?: string[];
+    };
     await Promise.all([
       invalidateInventoryCache({
         shopId: guard.access.shopId,
         shopCode: guard.access.shopCode,
+        shortTokens: voidResult.short_tokens,
+        variantIds: voidResult.variant_ids,
+        groupIds: voidResult.group_ids,
       }),
       recordAuditLog({
         shopId: guard.access.shopId,

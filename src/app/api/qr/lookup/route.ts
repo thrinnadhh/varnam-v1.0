@@ -43,7 +43,7 @@ export async function GET(req: Request) {
   const { data: item } = await auth.supabase
     .from("dress_items")
     .select(
-      "id, size_code, shelf_note, status, variant_id, sold_at, design_variants(id, group_id, color_label, image_urls, retail_price, cost_price, hsn_code, tax_rate, fabric_override, dress_groups(id, group_code, title, fabric_note))"
+      "id, size_code, shelf_note, status, variant_id, sold_at, design_variants(id, group_id, color_label, image_urls, retail_price, cost_price, hsn_code, tax_rate, fabric_override, approval_status, dress_groups(id, group_code, title, fabric_note))"
     )
     .eq("active_qr_tag_id", tag.id)
     .maybeSingle();

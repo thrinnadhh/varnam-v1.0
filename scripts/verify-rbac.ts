@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  canApprovePricesForMember,
   canManageTargetRole,
   getDefaultHomeRoute,
   hasPermission,
@@ -8,6 +9,7 @@ import {
   stripPublicForbiddenFields,
 } from "../src/lib/rbac/permissions";
 import { canAccessRoute } from "../src/lib/permissions";
+import { extractApiError } from "../src/lib/api/client";
 
 console.log("=== RBAC Verification Suite ===");
 
@@ -116,5 +118,55 @@ assert.equal("shelf_note" in forPublic, false);
 assert.equal("staff_pin_hash" in forPublic, false);
 assert.equal("shelf_note" in ((forPublic.nested as Array<Record<string, unknown>>)[0]), false);
 console.log("PASS: Role-aware & public DTO field stripping");
+
+// 8. Fail-closed canAccessRoute & explicit admin/super-admin/change-password coverage
+assert.equal(canAccessRoute("owner", "/some-unlisted-route"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/approvals"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/coupons"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/graph"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/inventory"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/qr-studio"), false);
+assert.equal(canAccessRoute("billing_manager", "/admin/finance"), true);
+assert.equal(canAccessRoute("salesperson", "/admin/approvals"), false);
+assert.equal(canAccessRoute("salesperson", "/admin/settings"), false);
+assert.equal(canAccessRoute("salesperson", "/admin/finance"), false);
+assert.equal(canAccessRoute("salesperson", "/change-password"), true);
+assert.equal(canAccessRoute("owner", "/admin/approvals"), true);
+assert.equal(canAccessRoute("owner", "/admin/coupons"), true);
+assert.equal(canAccessRoute("owner", "/admin/graph"), true);
+assert.equal(canAccessRoute("owner", "/admin/inventory"), true);
+assert.equal(canAccessRoute("owner", "/admin/qr-studio"), true);
+assert.equal(canAccessRoute("owner", "/admin/finance"), true);
+assert.equal(canAccessRoute("owner", "/super-admin"), false);
+assert.equal(canAccessRoute("admin", "/super-admin/tenants"), false);
+assert.equal(canAccessRoute("billing_manager", "/super-admin"), false);
+assert.equal(canAccessRoute("salesperson", "/super-admin"), false);
+console.log("PASS: canAccessRoute fail-closed & full route matrix");
+
+// 9. Structured { error: { code, message } } extraction
+const nested = extractApiError(
+  { error: { code: "OWNER_ONLY_SETTING", message: "Only the Shop Owner can change this." } },
+  "Fallback"
+);
+assert.equal(nested.message, "Only the Shop Owner can change this.");
+assert.equal(nested.code, "OWNER_ONLY_SETTING");
+const plain = extractApiError({ error: "Checkout failed" }, "Fallback");
+assert.equal(plain.message, "Checkout failed");
+const fallback = extractApiError({ error: {} }, "Fallback message");
+assert.equal(fallback.message, "Fallback message");
+assert.equal(fallback.message.includes("[object Object]"), false);
+console.log("PASS: Structured API error extraction");
+
+// 10. Selling-price visibility & can_approve_prices enforcement
+assert.equal(forPublic.retail_price, 2500);
+assert.equal("cost_price" in forPublic, false);
+assert.equal(canApprovePricesForMember("owner", false), true);
+assert.equal(canApprovePricesForMember("owner", null), true);
+assert.equal(canApprovePricesForMember("admin", true), true);
+assert.equal(canApprovePricesForMember("admin", null), true);
+assert.equal(canApprovePricesForMember("admin", false), false);
+assert.equal(canApprovePricesForMember("salesperson", true), false);
+assert.equal(canApprovePricesForMember("billing_manager", true), false);
+console.log("PASS: Public selling_price visible (no cost_price) & can_approve_prices enforcement");
 
 console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

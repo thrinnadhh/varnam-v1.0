@@ -14,6 +14,16 @@ export async function GET(req: Request) {
       : "pending_approval";
 
   const admin = createAdminSupabaseClient();
+  let canApprovePrices = access.role === "owner";
+  if (access.role === "admin") {
+    const { data: selfMem } = await admin
+      .from("shop_members")
+      .select("can_approve_prices")
+      .eq("shop_id", access.shopId)
+      .eq("user_id", access.user.id)
+      .maybeSingle();
+    canApprovePrices = selfMem ? selfMem.can_approve_prices !== false : true;
+  }
 
   let query = admin
     .from("design_variants")
@@ -95,6 +105,7 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     pending_count: pendingCount ?? 0,
+    can_approve_prices: canApprovePrices,
     items,
   });
 }

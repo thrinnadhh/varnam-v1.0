@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
+import { requireActiveSubscription } from "@/lib/subscription-guard";
 import { invalidateInventoryCache } from "@/lib/cache";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -17,6 +18,9 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
 
   const { access } = guard;
+  const subCheck = await requireActiveSubscription(access.shopId);
+  if (!subCheck.ok) return subCheck.response;
+
   const parsed = stampSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json(
@@ -35,7 +39,12 @@ export async function POST(req: Request) {
       .maybeSingle();
     if (selfMem && selfMem.can_approve_prices === false) {
       return NextResponse.json(
-        { error: "Forbidden: Shop Owner has disabled your price approval permission." },
+        {
+          error: {
+            code: "PRICE_APPROVAL_NOT_PERMITTED",
+            message: "Owner has not enabled price approval permission for your account.",
+          },
+        },
         { status: 403 }
       );
     }

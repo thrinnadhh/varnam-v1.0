@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extractApiError } from "@/lib/api/client";
 import { Loader2, Save, CheckCircle2, Package } from "lucide-react";
 
 interface PlanRow {
@@ -27,8 +28,15 @@ export default function SuperAdminPlansPage() {
     setLoading(true);
     try {
       const r = await fetch("/api/super-admin/plans", { cache: "no-store" });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        setMsg(extractApiError(body, "Failed to load subscription plans").message);
+        return;
+      }
       const j = (await r.json()) as { plans?: PlanRow[] };
       setPlans(j.plans ?? []);
+    } catch {
+      setMsg("Network error while loading subscription plans");
     } finally {
       setLoading(false);
     }
@@ -63,7 +71,14 @@ export default function SuperAdminPlansPage() {
           is_active: plan.is_active,
         }),
       });
-      if (r.ok) setMsg(`Saved "${plan.name}" package limits & pricing.`);
+      if (r.ok) {
+        setMsg(`Saved "${plan.name}" package limits & pricing.`);
+      } else {
+        const body = await r.json().catch(() => null);
+        setMsg(extractApiError(body, `Failed to save "${plan.name}"`).message);
+      }
+    } catch {
+      setMsg(`Network error while saving "${plan.name}"`);
     } finally {
       setSavingCode(null);
     }

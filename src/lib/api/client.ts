@@ -37,6 +37,43 @@ export function setSelectedBranchId(branchId: string | null): void {
   }
 }
 
+export function extractApiError(
+  payload: unknown,
+  fallback: string
+): { message: string; code?: string; details?: unknown } {
+  if (!payload || typeof payload !== "object") {
+    return {
+      message: typeof payload === "string" && payload.trim() ? payload.trim() : fallback,
+    };
+  }
+  const obj = payload as {
+    error?: string | { code?: string; message?: string; details?: unknown } | null;
+    message?: string;
+    code?: string;
+    details?: unknown;
+  };
+  if (typeof obj.error === "string" && obj.error.trim()) {
+    return { message: obj.error, code: obj.code, details: obj.details };
+  }
+  if (obj.error && typeof obj.error === "object") {
+    const nested = obj.error as { code?: string; message?: string; details?: unknown };
+    return {
+      message:
+        typeof nested.message === "string" && nested.message.trim()
+          ? nested.message
+          : typeof obj.message === "string" && obj.message.trim()
+          ? obj.message
+          : fallback,
+      code: typeof nested.code === "string" ? nested.code : obj.code,
+      details: nested.details ?? obj.details,
+    };
+  }
+  if (typeof obj.message === "string" && obj.message.trim()) {
+    return { message: obj.message, code: obj.code, details: obj.details };
+  }
+  return { message: fallback, code: obj.code, details: obj.details };
+}
+
 /**
  * Centralized typed live API client for all Varnam screens.
  * - Attaches Supabase session `Authorization: Bearer <access_token>` when present
@@ -89,11 +126,6 @@ export async function apiFetch<T = unknown>(
   const payload = isJson ? await res.json().catch(() => null) : await res.text().catch(() => null);
 
   if (!res.ok) {
-    const obj = (payload && typeof payload === "object" ? payload : {}) as {
-      error?: string;
-      code?: string;
-      details?: unknown;
-    };
     const defaultMsg =
       res.status === 409
         ? "Conflict: This item or QR tag was already updated. Please refresh."
@@ -103,7 +135,8 @@ export async function apiFetch<T = unknown>(
         ? "Session expired. Please sign in again."
         : `Request failed (HTTP ${res.status})`;
 
-    throw new ApiError(obj.error || defaultMsg, res.status, obj.code, obj.details);
+    const parsedErr = extractApiError(payload, defaultMsg);
+    throw new ApiError(parsedErr.message, res.status, parsedErr.code, parsedErr.details);
   }
 
   return payload as T;

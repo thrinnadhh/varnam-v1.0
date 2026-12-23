@@ -13,8 +13,9 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { apiFetch, ApiError } from "@/lib/api/client";
+import { apiFetch, ApiError, extractApiError } from "@/lib/api/client";
 import { useStaffSession } from "@/hooks/useStaffSession";
+import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { useShopTheme } from "@/components/theme/ThemeProvider";
 import { ThemeSettingsPanel } from "@/components/theme/ThemeSettingsPanel";
 import { DEFAULT_ALERT_PREFS, type ShopAlertPrefs } from "@/lib/theme/presets";
@@ -56,7 +57,16 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: typeof Palette }> = [
 ];
 
 export default function AdminSettingsPage() {
-  const { user } = useStaffSession();
+  return (
+    <RouteGuard requiredPermission={["settings:shop_ops_edit", "settings:shop_edit"]}>
+      <AdminSettingsInner />
+    </RouteGuard>
+  );
+}
+
+function AdminSettingsInner() {
+  const { user, role } = useStaffSession();
+  const isOwner = role === "owner";
   const { refreshTheme } = useShopTheme();
   const [tab, setTab] = useState<SettingsTab>("theme");
 
@@ -148,9 +158,10 @@ export default function AdminSettingsPage() {
         method: "POST",
         body: fd,
       });
-      const json = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !json.url) {
-        setError(json.error || "Logo upload failed (use WebP or JPEG)");
+      const json = (await res.json().catch(() => null)) as { url?: string; error?: unknown } | null;
+      if (!res.ok || !json?.url) {
+        const parsedErr = extractApiError(json, "Logo upload failed (use WebP or JPEG)");
+        setError(parsedErr.message);
         return;
       }
       setLogoUrl(json.url);
@@ -194,18 +205,22 @@ export default function AdminSettingsPage() {
           billing_mode: billingMode,
           show_public_prices: showPublicPrices,
           is_tax_inclusive: isTaxInclusive,
-          max_discount_pct: discountNum,
-          discount_pin_required: discountPinRequired,
           auto_unclip_on_checkout: autoUnclipOnCheckout,
           receipt_footer: receiptFooter || null,
           whatsapp_template: whatsappTemplate || null,
           low_qr_threshold: thresholdNum,
-          require_price_approval: requirePriceApproval,
           require_salesperson_on_bill: requireSalespersonOnBill,
           default_qr_layout: defaultQrLayout,
-          auto_lock_minutes: Number(autoLockMinutes),
           alert_prefs: alertPrefs,
-          ...(newPin.length === 4 ? { new_staff_pin: newPin } : {}),
+          ...(isOwner
+            ? {
+                max_discount_pct: discountNum,
+                discount_pin_required: discountPinRequired,
+                require_price_approval: requirePriceApproval,
+                auto_lock_minutes: Number(autoLockMinutes),
+                ...(newPin.length === 4 ? { new_staff_pin: newPin } : {}),
+              }
+            : {}),
         }),
       });
       setNewPin("");
@@ -357,24 +372,29 @@ export default function AdminSettingsPage() {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="font-semibold">Cash Manager Max Discount (%)</label>
+                  <label className="font-semibold">
+                    Cash Manager Max Discount (%)
+                    {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                  </label>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     step="0.5"
+                    disabled={!isOwner}
                     value={maxDiscountPct}
                     onChange={(e) => setMaxDiscountPct(e.target.value)}
-                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
                   />
                   <p className="mt-1 text-[10px] text-[var(--muted)]">Allowed range: 0% to 100%.</p>
                 </div>
               </div>
 
               <div className="space-y-2.5">
-                <label className="flex items-center gap-2 font-medium">
-                  <input type="checkbox" checked={discountPinRequired} onChange={(e) => setDiscountPinRequired(e.target.checked)} />
+                <label className={`flex items-center gap-2 font-medium ${!isOwner ? "opacity-60" : ""}`}>
+                  <input type="checkbox" disabled={!isOwner} checked={discountPinRequired} onChange={(e) => setDiscountPinRequired(e.target.checked)} />
                   Require Owner/Admin PIN above max discount % or on voids
+                  {!isOwner && <span className="text-[10px] text-[#78716C]">(Owner only)</span>}
                 </label>
                 <label className="flex items-center gap-2 font-medium">
                   <input type="checkbox" checked={autoUnclipOnCheckout} onChange={(e) => setAutoUnclipOnCheckout(e.target.checked)} />
@@ -442,9 +462,10 @@ export default function AdminSettingsPage() {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 font-medium">
-                <input type="checkbox" checked={requirePriceApproval} onChange={(e) => setRequirePriceApproval(e.target.checked)} />
+              <label className={`flex items-center gap-2 font-medium ${!isOwner ? "opacity-60" : ""}`}>
+                <input type="checkbox" disabled={!isOwner} checked={requirePriceApproval} onChange={(e) => setRequirePriceApproval(e.target.checked)} />
                 Require Admin/Owner approval stamp on Salesperson price edits
+                {!isOwner && <span className="text-[10px] text-[#78716C]">(Owner only)</span>}
               </label>
 
               <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[11px]">
@@ -458,11 +479,15 @@ export default function AdminSettingsPage() {
               <h2 className="text-sm font-bold text-[var(--primary-text)]">Notifications &amp; Security</h2>
 
               <div>
-                <label className="font-semibold">Counter Tablet Auto-Lock Timer</label>
+                <label className="font-semibold">
+                  Counter Tablet Auto-Lock Timer
+                  {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                </label>
                 <select
+                  disabled={!isOwner}
                   value={autoLockMinutes}
                   onChange={(e) => setAutoLockMinutes(e.target.value)}
-                  className="mt-1 min-h-[42px] w-60 rounded-xl border border-[var(--card-border)] bg-white px-3"
+                  className="mt-1 min-h-[42px] w-full max-w-60 rounded-xl border border-[var(--card-border)] bg-white px-3 disabled:bg-neutral-100 disabled:opacity-70"
                 >
                   <option value="0">Off (Never auto-lock)</option>
                   <option value="5">After 5 minutes idle</option>
@@ -495,18 +520,20 @@ export default function AdminSettingsPage() {
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-[var(--card-border)]">
-                <label className="font-semibold">Reset 4-Digit Handover PIN (optional)</label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  placeholder="Leave blank to keep current PIN"
-                  className="mt-1 min-h-[42px] w-56 rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono"
-                />
-              </div>
+              {isOwner && (
+                <div className="pt-2 border-t border-[var(--card-border)]">
+                  <label className="font-semibold">Reset 4-Digit Handover PIN (optional)</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="Leave blank to keep current PIN"
+                    className="mt-1 min-h-[42px] w-full max-w-56 rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono"
+                  />
+                </div>
+              )}
             </div>
           )}
 

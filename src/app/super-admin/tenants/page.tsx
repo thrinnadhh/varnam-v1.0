@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extractApiError } from "@/lib/api/client";
 import {
   Loader2,
   Search,
@@ -61,8 +62,15 @@ export default function SuperAdminTenantsPage() {
     setLoading(true);
     try {
       const r = await fetch("/api/super-admin/tenants", { cache: "no-store" });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        setFeedback(extractApiError(body, "Failed to load boutiques").message);
+        return;
+      }
       const j = (await r.json()) as { tenants?: TenantRow[] };
       setTenants(j.tenants ?? []);
+    } catch {
+      setFeedback("Network error while loading boutiques");
     } finally {
       setLoading(false);
     }

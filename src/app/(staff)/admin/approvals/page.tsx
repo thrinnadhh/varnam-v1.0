@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, XCircle, Loader2, RefreshCcw, ShieldCheck, AlertCircle } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
+import { extractApiError } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
 
 interface ApprovalItem {
@@ -28,6 +29,7 @@ function ApprovalsInner() {
   const [statusTab, setStatusTab] = useState<"pending_approval" | "approved" | "rejected">("pending_approval");
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
+  const [canApprovePrices, setCanApprovePrices] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -41,13 +43,15 @@ function ApprovalsInner() {
     try {
       const res = await fetch(`/api/admin/approvals?status=${statusTab}`, { cache: "no-store" });
       const json = (await res.json()) as {
-        error?: string;
+        error?: unknown;
         items?: ApprovalItem[];
         pending_count?: number;
+        can_approve_prices?: boolean;
       };
-      if (!res.ok) throw new Error(json.error || "Failed to load approvals");
+      if (!res.ok) throw new Error(extractApiError(json, "Failed to load approvals").message);
       setItems(json.items ?? []);
       setPendingCount(Number(json.pending_count ?? 0));
+      setCanApprovePrices(json.can_approve_prices !== false);
       setSelectedIds([]);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to load approvals");
@@ -75,8 +79,8 @@ function ApprovalsInner() {
           ...(adjustedPrice !== undefined ? { adjusted_price: adjustedPrice } : {}),
         }),
       });
-      const json = (await res.json()) as { error?: string; stamped_count?: number };
-      if (!res.ok) throw new Error(json.error || "Failed to stamp approval");
+      const json = (await res.json()) as { error?: unknown; stamped_count?: number };
+      if (!res.ok) throw new Error(extractApiError(json, "Failed to stamp approval").message);
       setMsg(
         `${decision === "approved" ? "Approved" : "Rejected"} ${json.stamped_count ?? ids.length} item(s). Redis cache evicted.`
       );
@@ -111,7 +115,7 @@ function ApprovalsInner() {
         </div>
 
         <div className="flex items-center gap-2">
-          {statusTab === "pending_approval" && selectedIds.length > 0 && (
+          {statusTab === "pending_approval" && canApprovePrices && selectedIds.length > 0 && (
             <button
               type="button"
               disabled={busy}
@@ -153,6 +157,15 @@ function ApprovalsInner() {
         ))}
       </div>
 
+      {!canApprovePrices && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          Owner has not enabled price approval permission for your account.
+        </div>
+      )}
       {err && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
@@ -277,7 +290,7 @@ function ApprovalsInner() {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || !canApprovePrices}
                           onClick={() =>
                             void stamp(
                               [it.id],
@@ -287,16 +300,16 @@ function ApprovalsInner() {
                                 : undefined
                             )
                           }
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:opacity-95"
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                         </button>
                         {it.approval_status !== "rejected" && (
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || !canApprovePrices}
                             onClick={() => void stamp([it.id], "rejected")}
-                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             <XCircle className="h-3.5 w-3.5" /> Reject
                           </button>

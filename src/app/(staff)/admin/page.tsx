@@ -13,6 +13,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
+import { extractApiError } from "@/lib/api/client";
 import { SubscriptionUsageCard } from "@/components/admin/SubscriptionUsageCard";
 import { formatInr } from "@/lib/billing-math";
 
@@ -71,14 +72,21 @@ function AdminOverviewInner() {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch(`/api/admin/overview?range=${range}`, { cache: "no-store" });
       if (res.ok) {
         setData((await res.json()) as OverviewResponse);
+      } else {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load overview").message);
       }
+    } catch {
+      setError("Network error while loading overview");
     } finally {
       setLoading(false);
     }
@@ -92,26 +100,44 @@ function AdminOverviewInner() {
     if (!confirm(`Force-unclip and free tag ${tagCode}? Ensure the sticker is physically removed.`)) {
       return;
     }
-    const res = await fetch("/api/admin/alerts/force-unclip", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qr_tag_ids: [tagId], reason: "Force unclip from Overview" }),
-    });
-    if (res.ok) {
+    setError(null);
+    setActionMsg(null);
+    try {
+      const res = await fetch("/api/admin/alerts/force-unclip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qr_tag_ids: [tagId], reason: "Force unclip from Overview" }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, `Failed to unclip tag ${tagCode}`).message);
+        return;
+      }
       setActionMsg(`Tag ${tagCode} freed & logged to Audit Log.`);
       await load();
+    } catch {
+      setError(`Network error while unclipping tag ${tagCode}`);
     }
   }
 
   async function handleUnlockPin(userId: string) {
-    const res = await fetch("/api/admin/alerts/unlock-pin", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId, reason: "Unlocked from Overview" }),
-    });
-    if (res.ok) {
+    setError(null);
+    setActionMsg(null);
+    try {
+      const res = await fetch("/api/admin/alerts/unlock-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: userId, reason: "Unlocked from Overview" }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to unlock PIN").message);
+        return;
+      }
       setActionMsg("PIN lockout cleared & logged to Audit Log.");
       await load();
+    } catch {
+      setError("Network error while unlocking PIN");
     }
   }
 
@@ -120,6 +146,11 @@ function AdminOverviewInner() {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+          {error}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif text-2xl font-semibold text-[var(--ink)]">

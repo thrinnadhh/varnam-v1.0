@@ -52,7 +52,12 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
     if (!customerLocked) {
       setCustomerLocked(true);
       setMenuOpen(false);
-      if (pathname === "/sales" || pathname.startsWith("/intake")) {
+      if (
+        pathname === "/sales" ||
+        pathname.startsWith("/intake") ||
+        pathname.startsWith("/sales/profile") ||
+        pathname.startsWith("/scan")
+      ) {
         router.push("/sales/products?handover=true");
       }
       pushToast("Locked for Customer Handover");

@@ -42,6 +42,7 @@ function LoginFormInner() {
 
       let resolvedRole: StaffRole = "salesperson";
       let defaultHome = getLandingRouteForRole(resolvedRole);
+      let mustChangePassword = false;
 
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (res.status === 403) {
@@ -53,13 +54,15 @@ function LoginFormInner() {
         const ctx = (await res.json()) as {
           role?: StaffRole;
           defaultHome?: string;
+          mustChangePassword?: boolean;
         };
         if (ctx.role) resolvedRole = ctx.role;
         if (ctx.defaultHome) defaultHome = ctx.defaultHome;
+        if (ctx.mustChangePassword) mustChangePassword = true;
       }
 
       pushToast(`Signed in as ${data.user.email ?? resolvedRole}`);
-      router.replace(safeNext || defaultHome);
+      router.replace(mustChangePassword ? "/change-password" : safeNext || defaultHome);
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Unable to sign in. Please try again.");

@@ -203,6 +203,7 @@ export interface PublicVariantCard {
   color_label: string;
   image_urls: string[];
   retail_price: number | null; // null if shop.show_public_prices === false
+  approval_status?: string;
   fabric_note: string | null;
   is_price_override: boolean;
   sizes: SizeAvailability[];

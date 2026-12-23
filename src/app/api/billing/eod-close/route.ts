@@ -43,7 +43,13 @@ async function computeExpectedCash(
     retQuery = retQuery.eq("branch_id", branchId);
   }
 
-  const [{ data: invRows }, { data: retRows }] = await Promise.all([invQuery, retQuery]);
+  const [{ data: invRows, error: invErr }, { data: retRows, error: retErr }] = await Promise.all([
+    invQuery,
+    retQuery,
+  ]);
+  if (invErr || retErr) {
+    throw new Error(invErr?.message || retErr?.message || "Failed to compute expected cash drawer totals");
+  }
 
   let cashSales = 0;
   for (const inv of invRows ?? []) {
@@ -81,16 +87,24 @@ export async function GET(req: Request) {
     existingQuery = existingQuery.eq("branch_id", guard.access.branchId);
   }
 
-  const [expected, existingRes] = await Promise.all([
-    computeExpectedCash(admin, guard.access.shopId, guard.access.branchId ?? null, dateStr),
-    existingQuery.maybeSingle(),
-  ]);
+  try {
+    const [expected, existingRes] = await Promise.all([
+      computeExpectedCash(admin, guard.access.shopId, guard.access.branchId ?? null, dateStr),
+      existingQuery.maybeSingle(),
+    ]);
 
-  return NextResponse.json({
-    business_date: dateStr,
-    ...expected,
-    existing_close: existingRes.data ?? null,
-  });
+    return NextResponse.json({
+      business_date: dateStr,
+      ...expected,
+      existing_close: existingRes.data ?? null,
+    });
+  } catch (err) {
+    console.error("GET /api/billing/eod-close error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load EOD drawer summary" },
+      { status: 500 }
+    );
+  }
 }
 
 const closeSchema = z.object({
@@ -114,12 +128,21 @@ export async function POST(req: Request) {
 
   const dateStr = parsed.data.business_date || istDateToday();
   const admin = createAdminSupabaseClient();
-  const expected = await computeExpectedCash(
-    admin,
-    guard.access.shopId,
-    guard.access.branchId ?? null,
-    dateStr
-  );
+  let expected: { expected_cash_sales: number; expected_cash_refunds: number };
+  try {
+    expected = await computeExpectedCash(
+      admin,
+      guard.access.shopId,
+      guard.access.branchId ?? null,
+      dateStr
+    );
+  } catch (err) {
+    console.error("POST /api/billing/eod-close error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to compute expected cash drawer totals" },
+      { status: 500 }
+    );
+  }
   const expectedDrawerCash =
     Math.round(
       (parsed.data.opening_float + expected.expected_cash_sales - expected.expected_cash_refunds) * 100

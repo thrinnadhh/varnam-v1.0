@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { QrCode, Printer, AlertTriangle, Loader2, Ban } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
+import { extractApiError } from "@/lib/api/client";
 import { QrBatchGeneratorModal } from "@/components/admin/QrBatchGeneratorModal";
 
 interface QrStudioData {
@@ -38,12 +39,21 @@ function QrStudioInner() {
   const [loading, setLoading] = useState(true);
   const [genOpen, setGenOpen] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/admin/qr-studio", { cache: "no-store" });
-      if (res.ok) setData((await res.json()) as QrStudioData);
+      if (res.ok) {
+        setData((await res.json()) as QrStudioData);
+      } else {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load QR Studio").message);
+      }
+    } catch {
+      setError("Network error while loading QR Studio");
     } finally {
       setLoading(false);
     }
@@ -56,14 +66,23 @@ function QrStudioInner() {
   async function retireTag(id: string, code: string) {
     const status = confirm(`Mark ${code} as LOST? (Cancel to skip)`) ? "lost" : null;
     if (!status) return;
-    const res = await fetch("/api/admin/qr-studio", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ qr_tag_id: id, status, reason: "Retired from QR Studio" }),
-    });
-    if (res.ok) {
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/qr-studio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qr_tag_id: id, status, reason: "Retired from QR Studio" }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, `Failed to retire tag ${code}`).message);
+        return;
+      }
       setMsg(`Tag ${code} marked ${status}.`);
       await load();
+    } catch {
+      setError(`Network error while retiring tag ${code}`);
     }
   }
 
@@ -89,6 +108,11 @@ function QrStudioInner() {
           Generate A4 Sheet
         </button>
       </div>
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+          {error}
+        </div>
+      )}
 
       {freeCount < 20 && !loading && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">

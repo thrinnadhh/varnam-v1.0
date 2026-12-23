@@ -99,10 +99,19 @@ export async function PATCH(
       varPatch.approved_at = null;
       varPatch.submitted_price = parsed.data.retail_price;
       varPatch.submitted_by = access.user.id;
-    } else if (access.role === "owner" || access.role === "admin") {
+    } else if (access.role === "owner") {
       varPatch.approval_status = "approved";
       varPatch.approved_by = access.user.id;
       varPatch.approved_at = new Date().toISOString();
+    } else if (access.role === "admin") {
+      const canApprove = access.member.can_approve_prices !== false;
+      varPatch.approval_status = canApprove ? "approved" : "pending_approval";
+      varPatch.approved_by = canApprove ? access.user.id : null;
+      varPatch.approved_at = canApprove ? new Date().toISOString() : null;
+      if (!canApprove) {
+        varPatch.submitted_price = parsed.data.retail_price;
+        varPatch.submitted_by = access.user.id;
+      }
     }
   }
 

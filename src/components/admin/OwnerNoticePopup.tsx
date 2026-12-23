@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, Bell, Check } from "lucide-react";
+import { extractApiError } from "@/lib/api/client";
 
 interface OwnerNotice {
   id: string;
@@ -15,6 +16,7 @@ interface OwnerNotice {
 export function OwnerNoticePopup({ enabled }: { enabled: boolean }) {
   const [notices, setNotices] = useState<OwnerNotice[]>([]);
   const [acking, setAcking] = useState(false);
+  const [ackError, setAckError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -31,9 +33,23 @@ export function OwnerNoticePopup({ enabled }: { enabled: boolean }) {
 
   async function dismiss() {
     setAcking(true);
+    setAckError(null);
     try {
-      await fetch(`/api/admin/notices/${active.id}/ack`, { method: "POST" });
+      const res = await fetch(`/api/admin/notices/${active.id}/ack`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const { message } = extractApiError(
+          body,
+          res.status === 403
+            ? "Only the Shop Owner can acknowledge this urgent notice."
+            : "Failed to acknowledge notice. Please try again."
+        );
+        setAckError(message);
+        return;
+      }
       setNotices((prev) => prev.filter((n) => n.id !== active.id));
+    } catch {
+      setAckError("Network error while acknowledging notice.");
     } finally {
       setAcking(false);
     }
@@ -55,12 +71,17 @@ export function OwnerNoticePopup({ enabled }: { enabled: boolean }) {
           </div>
         </div>
         <p className="text-xs leading-relaxed text-[#1C1917]">{active.message}</p>
+        {ackError && (
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {ackError}
+          </p>
+        )}
         <div className="flex justify-end">
           <button
             type="button"
             disabled={acking}
             onClick={() => void dismiss()}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-5 text-xs font-bold text-white hover:bg-[#1E293B]"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-5 text-xs font-bold text-white hover:bg-[#1E293B] disabled:opacity-60"
           >
             <Check className="h-4 w-4" /> Acknowledge
           </button>

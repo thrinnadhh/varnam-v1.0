@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
+import { requireActiveSubscription } from "@/lib/subscription-guard";
 import { writeAuditLog } from "@/lib/audit";
 import { invalidateInventoryCache } from "@/lib/cache";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
@@ -51,6 +52,9 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
 
   const { access } = guard;
+  const subCheck = await requireActiveSubscription(access.shopId);
+  if (!subCheck.ok) return subCheck.response;
+
   const parsed = retireSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid retire payload" }, { status: 400 });

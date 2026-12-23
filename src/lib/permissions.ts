@@ -93,19 +93,33 @@ export function canAccessRoute(state: EffectiveAccessState | string, pathname: s
 
   if (eff === "public" || eff === "handover_locked") return false;
 
+  if (pathname === "/change-password" || pathname.startsWith("/change-password/")) {
+    return true;
+  }
+
   if (pathname === "/sales" || pathname.startsWith("/sales/")) {
     return hasPermission(eff, "inventory:intake") || hasPermission(eff, "inventory:reprint_tag");
   }
-  if (pathname === "/scan") {
+  if (pathname === "/scan" || pathname.startsWith("/scan/")) {
     return hasPermission(eff, "inventory:intake") || hasPermission(eff, "inventory:reprint_tag");
   }
   if (pathname.startsWith("/intake")) return hasPermission(eff, "inventory:intake");
   if (pathname.startsWith("/billing")) return hasPermission(eff, "billing:checkout");
 
   if (pathname === "/admin") return hasPermission(eff, "reports:branch_kpi");
-  if (pathname.startsWith("/admin/groups")) return hasPermission(eff, "inventory:graph_view");
-  if (pathname.startsWith("/admin/qr-pool")) return hasPermission(eff, "inventory:print_qr_pdf");
-  if (pathname.startsWith("/admin/invoices")) {
+  if (pathname.startsWith("/admin/graph") || pathname.startsWith("/admin/groups")) {
+    return hasPermission(eff, "inventory:graph_view");
+  }
+  if (pathname.startsWith("/admin/inventory")) {
+    return hasPermission(eff, "reports:branch_kpi");
+  }
+  if (pathname.startsWith("/admin/approvals") || pathname.startsWith("/admin/coupons")) {
+    return hasPermission(eff, "staff:manage_branch") || hasPermission(eff, "staff:manage_admins");
+  }
+  if (pathname.startsWith("/admin/qr-studio") || pathname.startsWith("/admin/qr-pool")) {
+    return hasPermission(eff, "inventory:print_qr_pdf");
+  }
+  if (pathname.startsWith("/admin/finance") || pathname.startsWith("/admin/invoices")) {
     return hasPermission(eff, "billing:returns") || hasPermission(eff, "reports:branch_kpi");
   }
   if (pathname.startsWith("/admin/staff")) {
@@ -114,8 +128,11 @@ export function canAccessRoute(state: EffectiveAccessState | string, pathname: s
   if (pathname.startsWith("/admin/settings")) {
     return hasPermission(eff, "settings:shop_ops_edit") || hasPermission(eff, "settings:shop_edit");
   }
+  if (pathname === "/super-admin" || pathname.startsWith("/super-admin/")) {
+    return false;
+  }
 
-  return true;
+  return false;
 }
 
 export function canManageTargetMember(

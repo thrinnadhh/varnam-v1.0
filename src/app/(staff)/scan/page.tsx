@@ -24,6 +24,7 @@ interface LookupResponse {
       id: string;
       color_label: string;
       retail_price: number;
+      approval_status?: string;
       image_urls?: string[];
       dress_groups?: { group_code?: string; title?: string };
     };
@@ -145,6 +146,11 @@ export default function ScanPage() {
                 <p className="font-bold tabular-nums">
                   {formatInr(result.item.design_variants.retail_price)}
                 </p>
+                {result.item.design_variants.approval_status === "pending_approval" && (
+                  <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                    Pending Approval
+                  </span>
+                )}
                 {result.item.shelf_note && (
                   <p className="text-[11px] text-[var(--muted)]">Shelf: {result.item.shelf_note}</p>
                 )}

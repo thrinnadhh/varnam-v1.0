@@ -78,7 +78,27 @@ export async function POST(
     old_short_token?: string | null;
     new_short_token?: string | null;
     new_display_code?: string;
+    variant_id?: string | null;
+    group_id?: string | null;
   };
+
+  let variantId = result.variant_id ?? null;
+  let groupId = result.group_id ?? null;
+  if (!variantId || !groupId) {
+    const { data: itemMeta } = await admin
+      .from("dress_items")
+      .select("variant_id, design_variants(group_id)")
+      .eq("id", itemId)
+      .eq("shop_id", access.shopId)
+      .maybeSingle();
+    if (itemMeta?.variant_id) variantId = itemMeta.variant_id as string;
+    const dvRel = itemMeta?.design_variants as
+      | { group_id?: string }
+      | Array<{ group_id?: string }>
+      | null;
+    const dv = Array.isArray(dvRel) ? dvRel[0] : dvRel;
+    if (dv?.group_id) groupId = dv.group_id;
+  }
 
   // Evict both old and new QR token caches in Upstash Redis + write audit log
   const tokens = [result.old_short_token, result.new_short_token].filter(Boolean) as string[];
@@ -87,6 +107,8 @@ export async function POST(
       shopId: access.shopId,
       shopCode: access.shopCode,
       shortTokens: tokens,
+      variantIds: variantId ? [variantId] : [],
+      groupIds: groupId ? [groupId] : [],
     }),
     recordAuditLog({
       shopId: access.shopId,

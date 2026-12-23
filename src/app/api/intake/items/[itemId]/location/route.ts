@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
 import { requireActiveSubscription } from "@/lib/subscription-guard";
+import { invalidateInventoryCache } from "@/lib/cache";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
@@ -30,7 +31,7 @@ export async function PATCH(
   const admin = createAdminSupabaseClient();
   const { data: before } = await admin
     .from("dress_items")
-    .select("shelf_note, qr_tags(display_code)")
+    .select("shelf_note, variant_id, design_variants(group_id), qr_tags(display_code, short_token)")
     .eq("id", itemId)
     .eq("shop_id", access.shopId)
     .maybeSingle();
@@ -43,20 +44,38 @@ export async function PATCH(
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-  const qrRel = before?.qr_tags as { display_code?: string } | Array<{ display_code?: string }> | null;
+  const qrRel = before?.qr_tags as
+    | { display_code?: string; short_token?: string }
+    | Array<{ display_code?: string; short_token?: string }>
+    | null;
   const qr = Array.isArray(qrRel) ? qrRel[0] : qrRel;
-  await recordAuditLog({
-    shopId: access.shopId,
-    branchId: access.branchId,
-    actorUserId: access.user.id,
-    actorRole: access.role,
-    action: "shelf_updated",
-    entityType: "dress_item",
-    entityId: itemId,
-    displayCode: qr?.display_code ?? null,
-    before: { shelf_note: before?.shelf_note ?? null },
-    after: { shelf_note: shelfNote },
-  });
+  const dvRel = before?.design_variants as
+    | { group_id?: string }
+    | Array<{ group_id?: string }>
+    | null;
+  const dv = Array.isArray(dvRel) ? dvRel[0] : dvRel;
+
+  await Promise.all([
+    invalidateInventoryCache({
+      shopId: access.shopId,
+      shopCode: access.shopCode,
+      shortTokens: qr?.short_token ? [qr.short_token] : [],
+      variantIds: before?.variant_id ? [before.variant_id as string] : [],
+      groupIds: dv?.group_id ? [dv.group_id] : [],
+    }),
+    recordAuditLog({
+      shopId: access.shopId,
+      branchId: access.branchId,
+      actorUserId: access.user.id,
+      actorRole: access.role,
+      action: "shelf_updated",
+      entityType: "dress_item",
+      entityId: itemId,
+      displayCode: qr?.display_code ?? null,
+      before: { shelf_note: before?.shelf_note ?? null },
+      after: { shelf_note: shelfNote },
+    }),
+  ]);
 
   return NextResponse.json({ ok: true, shelf_note: shelfNote });
 }

@@ -122,6 +122,17 @@ export async function GET(req: Request) {
     );
   }
 
+  if (dv?.approval_status && dv.approval_status !== "approved") {
+    return NextResponse.json(
+      {
+        status: "not_approved",
+        approval_status: dv.approval_status,
+        error: `Tag ${tag.display_code || tag.tag_code} is ${dv.approval_status.replaceAll("_", " ")} and cannot be billed until approved.`,
+      },
+      { status: 409 }
+    );
+  }
+
   return NextResponse.json({
     status: "available",
     item: {

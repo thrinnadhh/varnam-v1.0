@@ -17,6 +17,7 @@ interface RawVariantRow {
   image_urls: string[];
   retail_price: number;
   fabric_override: string | null;
+  approval_status?: string | null;
   dress_items: Array<{ id: string; size_code: string; status: string }>;
 }
 
@@ -115,7 +116,8 @@ export function toPublicVariantCard(
     id: variant.id,
     color_label: variant.color_label,
     image_urls: variant.image_urls ?? [],
-    retail_price: showPrices ? retail : null,
+    retail_price: Number.isFinite(retail) ? retail : null,
+    approval_status: variant.approval_status ?? "approved",
     fabric_note: variant.fabric_override ?? group.fabric_note ?? null,
     is_price_override: Math.abs(retail - base) > 0.01,
     sizes,
@@ -241,7 +243,7 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
   const { data: groupVariants } = await admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, approval_status, dress_items(id, size_code, status)"
     )
     .eq("group_id", group.id)
     .order("created_at", { ascending: true });

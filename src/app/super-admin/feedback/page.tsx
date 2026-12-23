@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { extractApiError } from "@/lib/api/client";
 import { Loader2, MessageSquarePlus, Save } from "lucide-react";
 
 interface Ticket {
@@ -24,12 +25,19 @@ export default function SuperAdminFeedbackPage() {
   const [loading, setLoading] = useState(true);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const qs = new URLSearchParams({ category, status });
       const r = await fetch(`/api/super-admin/feedback?${qs.toString()}`, { cache: "no-store" });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        setError(extractApiError(body, "Failed to load feedback tickets").message);
+        return;
+      }
       const j = (await r.json()) as { tickets?: Ticket[] };
       const rows = j.tickets ?? [];
       setTickets(rows);
@@ -38,6 +46,8 @@ export default function SuperAdminFeedbackPage() {
         map[t.id] = t.super_admin_note ?? "";
       });
       setNotes(map);
+    } catch {
+      setError("Network error while loading feedback tickets");
     } finally {
       setLoading(false);
     }
@@ -49,13 +59,21 @@ export default function SuperAdminFeedbackPage() {
 
   async function updateTicket(id: string, nextStatus: string) {
     setSavingId(id);
+    setError(null);
     try {
-      await fetch(`/api/super-admin/feedback/${id}`, {
+      const r = await fetch(`/api/super-admin/feedback/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus, super_admin_note: notes[id] ?? "" }),
       });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        setError(extractApiError(body, "Failed to update ticket").message);
+        return;
+      }
       await load();
+    } catch {
+      setError("Network error while updating ticket");
     } finally {
       setSavingId(null);
     }
@@ -63,6 +81,11 @@ export default function SuperAdminFeedbackPage() {
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+          {error}
+        </div>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl font-semibold text-[#0B1B3D]">

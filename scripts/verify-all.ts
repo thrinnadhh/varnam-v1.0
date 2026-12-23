@@ -90,8 +90,16 @@ async function main() {
   assert.equal(card.is_price_override, true, "Price override flag should be true");
   assert.equal(card.fabric_note, "Cotton", "Fabric override should be preserved");
   assert.equal(card.available_count, 2, "Available count should be 2");
-  const hiddenCard = toPublicVariantCard(rawVariant, rawGroup, false);
-  assert.equal(hiddenCard.retail_price, null, "Price must hide when show_public_prices = false");
+  const publicCardWithFlagFalse = toPublicVariantCard(rawVariant, rawGroup, false);
+  assert.equal(
+    publicCardWithFlagFalse.retail_price,
+    1450,
+    "Selling price must remain visible to customers on scan/product cards"
+  );
+  assert.ok(
+    !JSON.stringify(publicCardWithFlagFalse).includes("cost_price"),
+    "LEAK: cost_price found in public card!"
+  );
   console.log("✓ Public payload leak check (zero cost_price/shelf_note) passed");
 
   // 4. PDF geometry non-overlap + actual PDF generation (50-up, 65-up, 96-up)
