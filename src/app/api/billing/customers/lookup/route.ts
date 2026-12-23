@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   const admin = createAdminSupabaseClient();
   const { data: customer } = await admin
     .from("shop_customers")
-    .select("id, phone, name, email, gstin, notes, total_visits, total_spent, last_visit_at")
+    .select("id, phone, name, email, gstin, notes, total_visits, total_spent, store_credit_balance, last_visit_at")
     .eq("shop_id", access.shopId)
     .eq("phone", phone)
     .maybeSingle();

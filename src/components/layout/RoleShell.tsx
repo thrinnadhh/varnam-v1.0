@@ -25,6 +25,9 @@ import { createClient } from "@/lib/supabase/client";
 import { formatRoleLabel } from "@/lib/status-tokens";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { SalesShell } from "@/components/sales/SalesShell";
+import { IdleLockGuard } from "@/components/theme/IdleLockGuard";
+import { FeedbackButton } from "@/components/feedback/FeedbackModal";
+import { OwnerNoticePopup } from "@/components/admin/OwnerNoticePopup";
 import { cn } from "@/lib/utils";
 
 const ADMIN_LINKS = [
@@ -101,6 +104,8 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)]">
+      <IdleLockGuard />
+      <OwnerNoticePopup enabled={isAdminLayout} />
       {isAdminLayout && (
         <aside
           className={cn(
@@ -196,6 +201,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <FeedbackButton />
             {pendingCount > 0 && (
               <Link
                 href={isAdminLayout ? "/admin/qr-studio" : "/billing"}

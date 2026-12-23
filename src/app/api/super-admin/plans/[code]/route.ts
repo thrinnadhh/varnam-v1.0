@@ -2,10 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePlatformSuperAdmin } from "@/lib/super-admin-guard";
 
+import { recordPlatformAudit } from "@/lib/platform-audit";
+
 const patchPlanSchema = z.object({
   name: z.string().trim().min(2).max(60).optional(),
+  description: z.string().trim().max(300).optional().nullable(),
   price_inr_monthly: z.number().int().min(0).optional(),
+  annual_price_inr: z.number().min(0).optional().nullable(),
   max_active_dresses: z.number().int().min(1).optional(),
+  max_images: z.number().int().min(1).optional(),
   max_photos_per_dress: z.number().int().min(1).max(20).optional(),
   max_branches: z.number().int().min(1).max(100).optional(),
   max_staff: z.number().int().min(1).max(500).optional(),
@@ -33,5 +38,10 @@ export async function PATCH(
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  await recordPlatformAudit({
+    actorId: guard.user.id,
+    action: "plan.updated",
+    metadata: { code, updates: parsed.data },
+  });
   return NextResponse.json({ plan: data });
 }

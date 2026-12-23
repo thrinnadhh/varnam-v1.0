@@ -99,6 +99,74 @@ export async function requireActiveSubscription(
   | { ok: true; subscription: ShopSubscriptionSnapshot | null; warningHeader?: string }
   | { ok: false; response: NextResponse }
 > {
+  // Check shop-level lifecycle status (frozen / on_hold / grace_until / plan_expires_at)
+  try {
+    const admin = createAdminSupabaseClient();
+    const { data: shop } = await admin
+      .from("shops")
+      .select("account_status, grace_until, plan_expires_at, status_reason")
+      .eq("id", shopId)
+      .maybeSingle();
+
+    if (shop) {
+      const nowMs = Date.now();
+      const graceMs = shop.grace_until ? new Date(shop.grace_until).getTime() : 0;
+      const expMs = shop.plan_expires_at ? new Date(shop.plan_expires_at).getTime() : 0;
+
+      if (shop.account_status === "frozen") {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            {
+              error: {
+                code: "ACCOUNT_FROZEN",
+                message: shop.status_reason || "This boutique account has been frozen by platform support.",
+              },
+            },
+            { status: 403 }
+          ),
+        };
+      }
+
+      if (shop.account_status === "on_hold") {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            {
+              error: {
+                code: "ACCOUNT_ON_HOLD",
+                message: shop.status_reason || "This boutique account is currently on hold (read-only mode).",
+              },
+            },
+            { status: 403 }
+          ),
+        };
+      }
+
+      if (graceMs > nowMs && (shop.account_status === "grace_period" || (expMs > 0 && nowMs > expMs))) {
+        const sub = await getShopSubscriptionSnapshot(shopId);
+        return { ok: true, subscription: sub, warningHeader: "grace_period" };
+      }
+
+      if (expMs > 0 && nowMs > expMs && graceMs <= nowMs && shop.account_status === "expired") {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            {
+              error: {
+                code: "SUBSCRIPTION_EXPIRED",
+                message: "Your subscription has expired. Please renew to continue creating bills or adding stock.",
+              },
+            },
+            { status: 402 }
+          ),
+        };
+      }
+    }
+  } catch {
+    // Fail-open to legacy subscription snapshot check below
+  }
+
   const sub = await getShopSubscriptionSnapshot(shopId);
   if (!sub) {
     return { ok: true, subscription: null };

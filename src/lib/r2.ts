@@ -1,6 +1,7 @@
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import crypto from "crypto";
+import { MAX_IMAGE_UPLOAD_BYTES } from "@/lib/media/constants";
 
 function getR2Config() {
   const accountId = process.env.R2_ACCOUNT_ID;
@@ -64,9 +65,8 @@ export async function uploadBufferToR2(
 const ALLOWED_CONTENT_TYPES: Record<string, string> = {
   "image/webp": "webp",
   "image/jpeg": "jpg",
-  "image/png": "png",
 };
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_UPLOAD_BYTES = MAX_IMAGE_UPLOAD_BYTES; // 1.5 MB (aligned with /api/media/upload)
 
 export async function createVariantUploadUrl(params: {
   shopId: string;
@@ -78,7 +78,7 @@ export async function createVariantUploadUrl(params: {
     throw new Error("Unsupported image type. Use WebP, JPEG, or PNG.");
   }
   if (params.contentLength !== undefined && params.contentLength > MAX_UPLOAD_BYTES) {
-    throw new Error("Image exceeds 5 MB upload limit.");
+    throw new Error("Image exceeds 1.5 MB upload limit.");
   }
   const key = `shops/${params.shopId}/variants/${crypto.randomUUID()}.${ext}`;
   return createPresignedUploadUrl(key, params.contentType, 300, params.contentLength);

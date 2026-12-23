@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, Loader2, RefreshCcw, ArrowUpRight } from "lucide-react";
+import { Download, Loader2, RefreshCcw, ArrowUpRight, Calculator } from "lucide-react";
 import { formatInr } from "@/lib/billing-math";
+import { EodCashDrawerModal } from "@/components/billing/EodCashDrawerModal";
 
 interface CashflowResponse {
   range: { period: string; from: string; to: string; bucket_by: string };
@@ -62,6 +63,7 @@ export function CashflowPanel() {
   const [toDate, setToDate] = useState("");
   const [paymentMode, setPaymentMode] = useState<"all" | "cash" | "upi" | "upi_cash">("all");
   const [tableView, setTableView] = useState<"ledger" | "periods">("ledger");
+  const [showEodModal, setShowEodModal] = useState(false);
 
   const [data, setData] = useState<CashflowResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -159,6 +161,14 @@ export function CashflowPanel() {
         </select>
 
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowEodModal(true)}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-3 text-xs font-bold text-white hover:bg-[#1E293B]"
+          >
+            <Calculator className="h-3.5 w-3.5" />
+            Close Cash Drawer
+          </button>
           <button
             type="button"
             onClick={() => void load()}
@@ -363,6 +373,7 @@ export function CashflowPanel() {
           </table>
         )}
       </div>
+      <EodCashDrawerModal open={showEodModal} onClose={() => setShowEodModal(false)} />
     </div>
   );
 }

@@ -1,22 +1,98 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStaffAccess } from "@/lib/auth-guard";
+import { requireActiveSubscription } from "@/lib/subscription-guard";
 import { hashPin } from "@/lib/pin-hash";
 import { invalidateInventoryCache } from "@/lib/cache";
+import { safeDel } from "@/lib/redis";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
+import {
+  HEX_COLOR_RE,
+  sanitizeAlertPrefs,
+  sanitizeThemeColors,
+  sanitizeTypography,
+} from "@/lib/theme/presets";
+
+const hexSchema = z
+  .string()
+  .trim()
+  .regex(HEX_COLOR_RE, "Must be a valid 7-character HEX color (e.g. #0B1B3D)");
+
+const typographySchema = z.object({
+  font_scale: z.enum(["compact", "standard", "comfortable", "large"]),
+  heading_font: z.enum(["editorial_serif", "modern_sans"]),
+  ui_density: z.enum(["compact", "default", "spacious"]),
+  tabular_nums: z.boolean(),
+});
+
+const alertPrefsSchema = z.object({
+  voids: z.boolean(),
+  returns: z.boolean(),
+  high_discount: z.boolean(),
+  pending_approvals: z.boolean(),
+});
 
 const patchSettingsSchema = z.object({
-  shop_id: z.string().uuid(),
+  shop_id: z.string().uuid().optional(),
+  // Store Identity & Print
   name: z.string().trim().min(2).max(120).optional(),
   phone: z.string().trim().max(24).optional().nullable(),
   address: z.string().trim().max(240).optional().nullable(),
+  logo_url: z.string().trim().url().max(500).optional().nullable().or(z.literal("")),
+  upi_id: z.string().trim().max(100).optional().nullable(),
   billing_mode: z.enum(["simple_receipt", "tax_invoice"]).optional(),
   is_tax_inclusive: z.boolean().optional(),
-  gstin: z.string().trim().max(20).optional().nullable(),
+  gstin: z
+    .string()
+    .trim()
+    .max(20)
+    .regex(/^[0-9A-Za-z]{15}$/, "GSTIN must be 15 alphanumeric characters")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
   show_public_prices: z.boolean().optional(),
+  // Billing & Guardrails
+  max_discount_pct: z.number().min(0).max(100).optional(),
+  discount_pin_required: z.boolean().optional(),
+  auto_unclip_on_checkout: z.boolean().optional(),
+  receipt_footer: z.string().trim().max(400).optional().nullable(),
+  whatsapp_template: z.string().trim().max(800).optional().nullable(),
+  // QR & Inventory Rules
+  low_qr_threshold: z.number().int().min(1).max(500).optional(),
+  require_price_approval: z.boolean().optional(),
+  require_salesperson_on_bill: z.boolean().optional(),
+  default_qr_layout: z.enum(["50-up", "65-up", "96-up"]).optional(),
+  // Notifications & Security
+  auto_lock_minutes: z
+    .number()
+    .int()
+    .refine((v) => [0, 5, 15, 30, 60].includes(v), {
+      message: "auto_lock_minutes must be 0, 5, 15, 30, or 60",
+    })
+    .optional(),
+  alert_prefs: alertPrefsSchema.optional(),
   new_staff_pin: z.string().regex(/^\d{4}$/).optional(),
+  // Theme & Typography
+  theme_palette_id: z.string().trim().min(1).max(60).optional(),
+  theme_colors: z
+    .object({
+      bg_canvas: hexSchema,
+      bg_sidebar: hexSchema,
+      sidebar_active: hexSchema,
+      sidebar_text: hexSchema,
+      primary_text: hexSchema,
+      accent_action: hexSchema,
+      accent_alert: hexSchema,
+      card_bg: hexSchema,
+      card_border: hexSchema,
+    })
+    .optional(),
+  theme_typography: typographySchema.optional(),
 });
+
+const SELECT_COLS =
+  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
 
 export async function GET(req: Request) {
   const shopId = new URL(req.url).searchParams.get("shop_id") || "";
@@ -28,9 +104,7 @@ export async function GET(req: Request) {
   const { access } = guard;
   const { data: shop, error } = await access.supabase
     .from("shops")
-    .select(
-      "id, shop_code, name, phone, address, billing_mode, is_tax_inclusive, gstin, show_public_prices, max_discount_pct, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq"
-    )
+    .select(SELECT_COLS)
     .eq("id", access.shopId)
     .single();
 
@@ -40,7 +114,12 @@ export async function GET(req: Request) {
 
   const { staff_pin_hash, ...safeShop } = shop;
   return NextResponse.json({
-    shop: safeShop,
+    shop: {
+      ...safeShop,
+      theme_colors: sanitizeThemeColors(safeShop.theme_colors),
+      theme_typography: sanitizeTypography(safeShop.theme_typography),
+      alert_prefs: sanitizeAlertPrefs(safeShop.alert_prefs),
+    },
     has_staff_pin: Boolean(staff_pin_hash),
     tags_printed: (shop.next_tag_seq ?? 1) > 1,
     role: access.role,
@@ -49,61 +128,110 @@ export async function GET(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const requestedShopId =
+      body && typeof body === "object" && typeof (body as { shop_id?: unknown }).shop_id === "string"
+        ? (body as { shop_id: string }).shop_id
+        : null;
+
+    const guard = await requireStaffAccess(req, ["settings:shop_ops_edit", "settings:shop_edit"], {
+      shopId: requestedShopId,
+    });
+    if (!guard.ok) return guard.response;
+
+    const subCheck = await requireActiveSubscription(guard.access.shopId);
+    if (!subCheck.ok) return subCheck.response;
+
     const parsed = patchSettingsSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Invalid settings", details: parsed.error.flatten() },
+        { error: parsed.error.issues[0]?.message || "Invalid settings", details: parsed.error.flatten() },
         { status: 400 }
       );
     }
 
-    const guard = await requireStaffAccess(req, ["settings:shop_ops_edit", "settings:shop_edit"], {
-      shopId: parsed.data.shop_id,
-    });
-    if (!guard.ok) return guard.response;
+    const d = parsed.data;
+
+    // Owner-only security & guardrail settings (AUD-03)
+    const touchesOwnerOnly =
+      d.new_staff_pin !== undefined ||
+      d.max_discount_pct !== undefined ||
+      d.discount_pin_required !== undefined ||
+      d.require_price_approval !== undefined ||
+      d.auto_lock_minutes !== undefined;
+    if (touchesOwnerOnly && guard.access.role !== "owner") {
+      return NextResponse.json(
+        {
+          error: {
+            code: "OWNER_ONLY_SETTING",
+            message:
+              "Forbidden: Only the Shop Owner can modify handover PIN, discount caps, price approval rules, or auto-lock timer.",
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const updates: Record<string, unknown> = {};
-    if (parsed.data.name !== undefined) updates.name = parsed.data.name;
-    if (parsed.data.phone !== undefined) updates.phone = parsed.data.phone;
-    if (parsed.data.address !== undefined) updates.address = parsed.data.address;
-    if (parsed.data.billing_mode !== undefined) updates.billing_mode = parsed.data.billing_mode;
-    if (parsed.data.is_tax_inclusive !== undefined) {
-      updates.is_tax_inclusive = parsed.data.is_tax_inclusive;
+    if (d.name !== undefined) updates.name = d.name;
+    if (d.phone !== undefined) updates.phone = d.phone || null;
+    if (d.address !== undefined) updates.address = d.address || null;
+    if (d.logo_url !== undefined) updates.logo_url = d.logo_url || null;
+    if (d.upi_id !== undefined) updates.upi_id = d.upi_id || null;
+    if (d.billing_mode !== undefined) updates.billing_mode = d.billing_mode;
+    if (d.is_tax_inclusive !== undefined) updates.is_tax_inclusive = d.is_tax_inclusive;
+    if (d.gstin !== undefined) updates.gstin = d.gstin ? d.gstin.toUpperCase() : null;
+    if (d.show_public_prices !== undefined) updates.show_public_prices = d.show_public_prices;
+    if (d.max_discount_pct !== undefined) updates.max_discount_pct = d.max_discount_pct;
+    if (d.discount_pin_required !== undefined) updates.discount_pin_required = d.discount_pin_required;
+    if (d.auto_unclip_on_checkout !== undefined) updates.auto_unclip_on_checkout = d.auto_unclip_on_checkout;
+    if (d.receipt_footer !== undefined) updates.receipt_footer = d.receipt_footer || null;
+    if (d.whatsapp_template !== undefined) updates.whatsapp_template = d.whatsapp_template || null;
+    if (d.low_qr_threshold !== undefined) updates.low_qr_threshold = d.low_qr_threshold;
+    if (d.require_price_approval !== undefined) updates.require_price_approval = d.require_price_approval;
+    if (d.require_salesperson_on_bill !== undefined) updates.require_salesperson_on_bill = d.require_salesperson_on_bill;
+    if (d.default_qr_layout !== undefined) updates.default_qr_layout = d.default_qr_layout;
+    if (d.auto_lock_minutes !== undefined) updates.auto_lock_minutes = d.auto_lock_minutes;
+    if (d.alert_prefs !== undefined) updates.alert_prefs = sanitizeAlertPrefs(d.alert_prefs);
+    if (d.theme_palette_id !== undefined) updates.theme_palette_id = d.theme_palette_id;
+    if (d.theme_colors !== undefined) updates.theme_colors = sanitizeThemeColors(d.theme_colors);
+    if (d.theme_typography !== undefined) updates.theme_typography = sanitizeTypography(d.theme_typography);
+    if (d.new_staff_pin) {
+      updates.staff_pin_hash = hashPin(d.new_staff_pin);
     }
-    if (parsed.data.gstin !== undefined) updates.gstin = parsed.data.gstin;
-    if (parsed.data.show_public_prices !== undefined) {
-      updates.show_public_prices = parsed.data.show_public_prices;
-    }
-    if (parsed.data.new_staff_pin) {
-      updates.staff_pin_hash = hashPin(parsed.data.new_staff_pin);
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ error: "No settings fields provided" }, { status: 400 });
     }
 
     const { data, error } = await guard.access.supabase
       .from("shops")
       .update(updates)
       .eq("id", guard.access.shopId)
-      .select(
-        "id, shop_code, name, phone, address, billing_mode, is_tax_inclusive, gstin, show_public_prices, max_discount_pct, next_tag_seq, next_batch_no, next_invoice_seq"
-      )
+      .select(SELECT_COLS)
       .single();
 
-    if (error) {
-      const mapped = mapRpcErrorToHttpStatus(error.message);
+    if (error || !data) {
+      const mapped = mapRpcErrorToHttpStatus(error?.message || "Update failed");
       return NextResponse.json({ error: mapped.error }, { status: mapped.status });
     }
 
+    const { staff_pin_hash: _pinHash, ...safeShop } = data;
     const safeUpdates: Record<string, unknown> = { ...updates };
     if ("staff_pin_hash" in safeUpdates) {
       delete safeUpdates.staff_pin_hash;
       safeUpdates.staff_pin_changed = true;
     }
 
+    const shopId = guard.access.shop.id;
+    const shopCode = guard.access.shop.shop_code.toUpperCase();
+
     await Promise.all([
-      invalidateInventoryCache({
-        shopId: guard.access.shop.id,
-        shopCode: guard.access.shop.shop_code,
-      }),
+      invalidateInventoryCache({ shopId, shopCode }),
+      safeDel(`shop:theme:${shopId}`),
+      safeDel(`shop:theme:code:${shopCode}`),
+      safeDel(`shop:policy:${shopId}`),
+      safeDel(`shop:meta:${shopId}`),
       recordAuditLog({
         shopId: guard.access.shopId,
         branchId: guard.access.branchId,
@@ -112,14 +240,23 @@ export async function PATCH(req: Request) {
         action: "settings_updated",
         entityType: "shop_settings",
         entityId: guard.access.shopId,
+        displayCode: shopCode,
         after: safeUpdates,
-        summary: parsed.data.new_staff_pin
+        summary: d.new_staff_pin
           ? "Shop settings updated (handover PIN rotated)"
           : "Shop settings updated",
       }),
     ]);
 
-    return NextResponse.json({ shop: data });
+    return NextResponse.json({
+      shop: {
+        ...safeShop,
+        theme_colors: sanitizeThemeColors(safeShop.theme_colors),
+        theme_typography: sanitizeTypography(safeShop.theme_typography),
+        alert_prefs: sanitizeAlertPrefs(safeShop.alert_prefs),
+      },
+      has_staff_pin: Boolean(_pinHash),
+    });
   } catch (err) {
     console.error("PATCH /api/admin/settings error:", err);
     return NextResponse.json({ error: "Failed to update settings" }, { status: 500 });

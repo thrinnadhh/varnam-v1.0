@@ -76,7 +76,11 @@ export default function BillingPage() {
   const [customerNotes, setCustomerNotes] = useState("");
   const [salespersonId, setSalespersonId] = useState("");
   const [salespersons, setSalespersons] = useState<Array<{ user_id: string; name: string; staff_code: string | null }>>([]);
-  const [returningInfo, setReturningInfo] = useState<{ total_visits: number; total_spent: number } | null>(null);
+  const [returningInfo, setReturningInfo] = useState<{ total_visits: number; total_spent: number; store_credit_balance: number } | null>(null);
+  const [applyStoreCredit, setApplyStoreCredit] = useState(false);
+  const idempotencyKeyRef = useRef<string>(
+    typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}`
+  );
   const [showMoreCustomer, setShowMoreCustomer] = useState(false);
 
   // Discount, Coupon & Payment Mode
@@ -226,6 +230,7 @@ export default function BillingPage() {
                 notes?: string;
                 total_visits: number;
                 total_spent: number;
+                store_credit_balance?: number;
               } | null;
             })
           : null
@@ -233,7 +238,12 @@ export default function BillingPage() {
       .then((d) => {
         if (!active || !d?.customer) return;
         const c = d.customer;
-        setReturningInfo({ total_visits: c.total_visits, total_spent: Number(c.total_spent ?? 0) });
+        setReturningInfo({
+          total_visits: c.total_visits,
+          total_spent: Number(c.total_spent ?? 0),
+          store_credit_balance: Number(c.store_credit_balance ?? 0),
+        });
+        if (Number(c.store_credit_balance ?? 0) <= 0) setApplyStoreCredit(false);
         if (c.name && !customerName) setCustomerName(c.name);
         if (c.email && !customerEmail) setCustomerEmail(c.email);
         if (c.gstin && !customerGstin) setCustomerGstin(c.gstin);
@@ -359,20 +369,33 @@ export default function BillingPage() {
     setError(null);
     setBusy(true);
     try {
-      const payments =
-        payMode === "upi"
-          ? [{ method: "upi" as const, amount: grandTotal }]
-          : payMode === "cash"
-          ? [{ method: "cash" as const, amount: grandTotal }]
-          : [
-              { method: "upi" as const, amount: splitUpi },
-              { method: "cash" as const, amount: splitCash },
-            ];
+      const availCredit = returningInfo?.store_credit_balance ?? 0;
+      const creditUsed = applyStoreCredit && !isWalkIn ? round2(Math.min(grandTotal, availCredit)) : 0;
+      const remainingAfterCredit = round2(Math.max(0, grandTotal - creditUsed));
+
+      const payments: Array<{ method: "upi" | "cash" | "store_credit"; amount: number }> = [];
+      if (creditUsed > 0) {
+        payments.push({ method: "store_credit", amount: creditUsed });
+      }
+      if (remainingAfterCredit > 0) {
+        if (payMode === "upi") {
+          payments.push({ method: "upi", amount: remainingAfterCredit });
+        } else if (payMode === "cash") {
+          payments.push({ method: "cash", amount: remainingAfterCredit });
+        } else {
+          const adjUpi = round2(Math.min(splitUpi, remainingAfterCredit));
+          const adjCash = round2(Math.max(0, remainingAfterCredit - adjUpi));
+          if (adjUpi > 0) payments.push({ method: "upi", amount: adjUpi });
+          if (adjCash > 0) payments.push({ method: "cash", amount: adjCash });
+        }
+      }
 
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          idempotency_key: idempotencyKeyRef.current,
+          store_credit_amount: creditUsed,
           is_walk_in: isWalkIn,
           customer_phone: isWalkIn ? null : customerPhone.trim() || null,
           customer_name: isWalkIn ? null : customerName.trim() || null,
@@ -407,6 +430,12 @@ export default function BillingPage() {
         pending_unclip_tags?: Array<{ tag_id?: string; qr_tag_id?: string; tag_code: string }>;
       };
       if (!res.ok) throw new Error(json.error || "Checkout failed");
+
+      // Rotate idempotency key only after checkout succeeds
+      if (typeof crypto !== "undefined" && crypto.randomUUID) {
+        idempotencyKeyRef.current = crypto.randomUUID();
+      }
+      setApplyStoreCredit(false);
 
       setCompletedBill({
         transaction_id: json.transaction_id || "",
@@ -704,9 +733,25 @@ export default function BillingPage() {
                         className="min-h-[42px] w-full rounded-xl border border-[#E6DDD0] px-3 text-xs outline-none focus:border-[#B45309]"
                       />
                       {returningInfo && (
-                        <span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200">
-                          Returning · {returningInfo.total_visits} visits ({formatInr(returningInfo.total_spent)})
-                        </span>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200">
+                            Returning · {returningInfo.total_visits} visits ({formatInr(returningInfo.total_spent)})
+                          </span>
+                          {returningInfo.store_credit_balance > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setApplyStoreCredit((v) => !v)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold border transition ${
+                                applyStoreCredit
+                                  ? "bg-emerald-700 text-white border-emerald-700"
+                                  : "bg-emerald-50 text-emerald-800 border-emerald-300"
+                              }`}
+                            >
+                              Store Credit: {formatInr(returningInfo.store_credit_balance)}{" "}
+                              {applyStoreCredit ? "· Applied ✓" : "· Apply Credit"}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                     <input

@@ -9,6 +9,9 @@ import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import type { CheckoutRpcResult } from "@/types/database";
 
 const checkoutV2Schema = z.object({
+  idempotency_key: z.string().trim().min(8).max(120).optional(),
+  store_credit_amount: z.number().min(0).optional(),
+  exchange_from_return_id: z.string().uuid().nullable().optional(),
   customer_name: z.string().trim().max(120).nullable().optional(),
   customer_phone: z.string().trim().max(24).nullable().optional(),
   customer_email: z.string().trim().max(120).nullable().optional(),
@@ -64,6 +67,38 @@ export async function POST(req: Request) {
       );
     }
 
+    const admin = createAdminSupabaseClient();
+
+    // Check shop setting: require_salesperson_on_bill
+    if (!parsed.data.salesperson_id) {
+      const { data: shopCfg } = await admin
+        .from("shops")
+        .select("require_salesperson_on_bill")
+        .eq("id", access.shopId)
+        .maybeSingle();
+      if (shopCfg?.require_salesperson_on_bill) {
+        return NextResponse.json(
+          { error: "SALESPERSON_REQUIRED: Please select the assisting salesperson before completing this bill." },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Validate store_credit_amount matches payments[method='store_credit'] sum (AUD-05)
+    if (parsed.data.store_credit_amount !== undefined) {
+      const scPaymentsSum = parsed.data.payments
+        .filter((p) => p.method === "store_credit")
+        .reduce((s, p) => s + p.amount, 0);
+      if (Math.abs(parsed.data.store_credit_amount - scPaymentsSum) > 0.01) {
+        return NextResponse.json(
+          {
+            error: "store_credit_amount must match the sum of store_credit payment rows.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // Validate upi_cash split explicitly
     if (parsed.data.payment_mode === "upi_cash") {
       const upiAmt = parsed.data.payments
@@ -80,7 +115,6 @@ export async function POST(req: Request) {
       }
     }
 
-    const admin = createAdminSupabaseClient();
     const { data, error } = await admin.rpc("create_checkout_invoice", {
       p_shop_id: access.shopId,
       p_payload: {
@@ -99,43 +133,48 @@ export async function POST(req: Request) {
       transaction_id: string;
       payment_mode?: string;
       unclipped_immediately?: boolean;
+      store_credit_applied?: number;
+      idempotent_replay?: boolean;
     };
 
-    await Promise.all([
-      invalidateInventoryCache({
-        shopId: access.shopId,
-        shopCode: access.shopCode,
-        shortTokens: result.short_tokens,
-        variantIds: result.variant_ids,
-        groupIds: result.group_ids,
-      }),
-      recordAuditLog({
-        shopId: access.shopId,
-        branchId: access.branchId,
-        actorUserId: access.user.id,
-        actorRole: access.role,
-        action: "checkout_completed",
-        entityType: "invoice",
-        entityId: result.invoice_id,
-        displayCode: result.transaction_id,
-        after: {
-          transaction_id: result.transaction_id,
-          invoice_number: result.invoice_number,
-          grand_total: result.grand_total,
-          discount_amount: parsed.data.discount_amount,
-          payment_mode: result.payment_mode,
-          unclipped_immediately: result.unclipped_immediately,
-        },
-        summary: `Billed ${result.transaction_id} · ₹${result.grand_total}`,
-      }),
-    ]);
+    if (!result.idempotent_replay) {
+      await Promise.all([
+        invalidateInventoryCache({
+          shopId: access.shopId,
+          shopCode: access.shopCode,
+          shortTokens: result.short_tokens,
+          variantIds: result.variant_ids,
+          groupIds: result.group_ids,
+        }),
+        recordAuditLog({
+          shopId: access.shopId,
+          branchId: access.branchId,
+          actorUserId: access.user.id,
+          actorRole: access.role,
+          action: "checkout_completed",
+          entityType: "invoice",
+          entityId: result.invoice_id,
+          displayCode: result.transaction_id,
+          after: {
+            transaction_id: result.transaction_id,
+            invoice_number: result.invoice_number,
+            grand_total: result.grand_total,
+            discount_amount: parsed.data.discount_amount,
+            store_credit_applied: result.store_credit_applied ?? 0,
+            payment_mode: result.payment_mode,
+            unclipped_immediately: result.unclipped_immediately,
+          },
+          summary: `Billed ${result.transaction_id} · ₹${result.grand_total}`,
+        }),
+      ]);
+    }
 
     return NextResponse.json(
       {
         ...result,
         receipt_url: `/r/${result.public_token}`,
       },
-      { status: 201 }
+      { status: result.idempotent_replay ? 200 : 201 }
     );
   } catch (err) {
     console.error("POST /api/billing/checkout error:", err);

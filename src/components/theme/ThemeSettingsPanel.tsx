@@ -4,9 +4,15 @@ import { useState } from "react";
 import { Palette, Check, RotateCcw, Save, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import {
   DEFAULT_THEME_COLORS,
+  DEFAULT_TYPOGRAPHY,
+  FONT_SCALE_MAP,
   HEX_COLOR_RE,
   THEME_PRESETS,
+  type FontScale,
+  type HeadingFont,
   type ThemeColors,
+  type ThemeTypography,
+  type UiDensity,
 } from "@/lib/theme/presets";
 import { useShopTheme } from "@/components/theme/ThemeProvider";
 
@@ -46,6 +52,9 @@ export function ThemeSettingsPanel() {
   const { theme, applyTheme } = useShopTheme();
   const [paletteId, setPaletteId] = useState(theme.palette_id);
   const [colors, setColors] = useState<ThemeColors>(theme.colors);
+  const [typography, setTypography] = useState<ThemeTypography>(
+    theme.typography ?? DEFAULT_TYPOGRAPHY
+  );
   const [previewRole, setPreviewRole] = useState<PreviewRole>("billing");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -67,6 +76,7 @@ export function ThemeSettingsPanel() {
   function handleReset() {
     setPaletteId("heritage_silk");
     setColors({ ...DEFAULT_THEME_COLORS });
+    setTypography({ ...DEFAULT_TYPOGRAPHY });
     setMsg(null);
     setErr(null);
   }
@@ -74,6 +84,7 @@ export function ThemeSettingsPanel() {
   function handleDiscard() {
     setPaletteId(theme.palette_id);
     setColors({ ...theme.colors });
+    setTypography({ ...(theme.typography ?? DEFAULT_TYPOGRAPHY) });
     setMsg(null);
     setErr(null);
   }
@@ -92,19 +103,24 @@ export function ThemeSettingsPanel() {
       const res = await fetch("/api/admin/settings/theme", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ palette_id: paletteId, colors }),
+        body: JSON.stringify({ palette_id: paletteId, colors, typography }),
       });
       const json = (await res.json()) as {
         error?: string;
         palette_id?: string;
         colors?: ThemeColors;
+        typography?: ThemeTypography;
       };
       if (!res.ok || !json.colors) {
         setErr(json.error || "Failed to save theme settings");
         return;
       }
-      applyTheme({ palette_id: json.palette_id || paletteId, colors: json.colors });
-      setMsg("Theme saved & pushed live to all staff sessions!");
+      applyTheme({
+        palette_id: json.palette_id || paletteId,
+        colors: json.colors,
+        typography: json.typography ?? typography,
+      });
+      setMsg("Theme & typography saved and pushed live to all staff sessions!");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to save theme");
     } finally {
@@ -231,6 +247,110 @@ export function ThemeSettingsPanel() {
               </div>
             </div>
           ))}
+
+          {/* Typography & Density Controls */}
+          <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--card-bg)] p-4 space-y-3.5">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-[#78716C]">
+              Typography &amp; Density
+            </h3>
+
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-[var(--primary-text)]">
+                Letter Size ({FONT_SCALE_MAP[typography.font_scale]}×)
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    ["compact", "Compact"],
+                    ["standard", "Standard"],
+                    ["comfortable", "Comfy"],
+                    ["large", "Large"],
+                  ] as Array<[FontScale, string]>
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setTypography((p) => ({ ...p, font_scale: val }))}
+                    className={`rounded-xl border px-2 py-2 text-[11px] font-semibold transition ${
+                      typography.font_scale === val
+                        ? "border-[var(--accent-action)] bg-[var(--accent-action)] text-white"
+                        : "border-[var(--card-border)] bg-white text-[var(--primary-text)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-[var(--primary-text)]">
+                  Heading Font
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ["editorial_serif", "Editorial Serif"],
+                      ["modern_sans", "Modern Sans"],
+                    ] as Array<[HeadingFont, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setTypography((p) => ({ ...p, heading_font: val }))}
+                      className={`rounded-xl border px-2 py-2 text-[11px] font-semibold transition ${
+                        typography.heading_font === val
+                          ? "border-[var(--accent-action)] bg-[var(--accent-action)] text-white"
+                          : "border-[var(--card-border)] bg-white text-[var(--primary-text)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-[var(--primary-text)]">
+                  Row / Card Density
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ["compact", "Tight"],
+                      ["default", "Default"],
+                      ["spacious", "Airy"],
+                    ] as Array<[UiDensity, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setTypography((p) => ({ ...p, ui_density: val }))}
+                      className={`rounded-xl border px-2 py-2 text-[11px] font-semibold transition ${
+                        typography.ui_density === val
+                          ? "border-[var(--accent-action)] bg-[var(--accent-action)] text-white"
+                          : "border-[var(--card-border)] bg-white text-[var(--primary-text)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-[11px] font-medium text-[var(--primary-text)]">
+              <input
+                type="checkbox"
+                checked={typography.tabular_nums}
+                onChange={(e) =>
+                  setTypography((p) => ({ ...p, tabular_nums: e.target.checked }))
+                }
+              />
+              Tabular aligned digits on prices, Tag IDs &amp; ledgers
+            </label>
+          </div>
         </div>
 
         {/* Right: Live Interactive Preview Wireframe */}
@@ -263,7 +383,15 @@ export function ThemeSettingsPanel() {
 
           <div
             className="flex min-h-[340px] overflow-hidden rounded-3xl border shadow-sm transition-colors"
-            style={{ backgroundColor: colors.bg_canvas, borderColor: colors.card_border }}
+            style={{
+              backgroundColor: colors.bg_canvas,
+              borderColor: colors.card_border,
+              fontSize: `${Math.round(12 * FONT_SCALE_MAP[typography.font_scale])}px`,
+              fontFamily:
+                typography.heading_font === "modern_sans"
+                  ? "var(--font-sans)"
+                  : undefined,
+            }}
           >
             {/* Mini Sidebar */}
             <aside

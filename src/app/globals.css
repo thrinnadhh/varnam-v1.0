@@ -23,6 +23,31 @@
   --ok: #059669;
   --warn: #D97706;
   --danger: #DC2626;
+
+  /* Dynamic Typography & Density tokens (injected by ThemeProvider) */
+  --varnam-font-scale: 1;
+  --row-py: 0.65rem;
+  --card-pad: 1.25rem;
+  --heading-font-family: var(--font-serif);
+}
+
+.varnam-theme-wrapper {
+  font-size: calc(16px * var(--varnam-font-scale, 1));
+}
+.varnam-theme-wrapper h1,
+.varnam-theme-wrapper h2,
+.varnam-theme-wrapper .varnam-heading {
+  font-family: var(--heading-font-family, var(--font-serif));
+}
+.varnam-theme-wrapper[data-tabular-nums="true"] .varnam-num {
+  font-variant-numeric: tabular-nums;
+}
+.varnam-density-row {
+  padding-top: var(--row-py);
+  padding-bottom: var(--row-py);
+}
+.varnam-density-card {
+  padding: var(--card-pad);
 }
 
 @theme inline {
