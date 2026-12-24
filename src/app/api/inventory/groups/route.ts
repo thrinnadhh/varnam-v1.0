@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getStaffContext } from "@/lib/auth";
 import { createGroupSchema } from "@/lib/validators";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import type { DressGroupWithCounts } from "@/types/database";
 
 export async function GET(req: Request) {
@@ -129,16 +130,17 @@ export async function POST(req: Request) {
       );
     }
 
+    const admin = createAdminSupabaseClient();
     let groupCode = parsed.data.group_code?.toUpperCase();
     if (!groupCode) {
-      const { count } = await auth.supabase
+      const { count } = await admin
         .from("dress_groups")
         .select("id", { count: "exact", head: true })
         .eq("shop_id", auth.ctx.shopId);
       groupCode = `GRP-${String((count ?? 0) + 101)}`;
     }
 
-    const { data, error } = await auth.supabase
+    const { data, error } = await admin
       .from("dress_groups")
       .insert({
         shop_id: auth.ctx.shopId,
@@ -146,7 +148,7 @@ export async function POST(req: Request) {
         title: parsed.data.title,
         category: parsed.data.category ?? null,
         fabric_note: parsed.data.fabric_note ?? null,
-        base_price: parsed.data.base_price,
+        base_price: parsed.data.base_price ?? 0,
       })
       .select()
       .single();

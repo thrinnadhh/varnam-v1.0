@@ -22,7 +22,7 @@ export const createGroupSchema = z.object({
   title: z.string().trim().min(2).max(120),
   category: z.string().trim().max(60).optional().nullable(),
   fabric_note: z.string().trim().max(120).optional().nullable(),
-  base_price: z.number().min(0),
+  base_price: z.number().min(0).optional().default(0),
 });
 
 export const intakePairSchema = z.object({

@@ -35,7 +35,7 @@ export function RapidPairWorkflow({
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [newGroupTitle, setNewGroupTitle] = useState("");
   const [newGroupFabric, setNewGroupFabric] = useState("");
-  const [newGroupPrice, setNewGroupPrice] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
 
   const [colorLabel, setColorLabel] = useState("");
   const [retailPrice, setRetailPrice] = useState("");
@@ -49,8 +49,9 @@ export function RapidPairWorkflow({
 
   const [slots, setSlots] = useState<TagSlot[]>([]);
   const [tagInput, setTagInput] = useState(initialTag || "");
-  const [sizeInput, setSizeInput] = useState("M");
+  const [selectedSizes, setSelectedSizes] = useState<string[]>(["M"]);
   const [shelfInput, setShelfInput] = useState("");
+  const [assigningQr, setAssigningQr] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
@@ -58,7 +59,7 @@ export function RapidPairWorkflow({
 
   useEffect(() => {
     const grp = groups.find((g) => g.id === groupId);
-    if (grp && !retailPrice) {
+    if (grp && grp.base_price > 0 && !retailPrice) {
       setRetailPrice(String(grp.base_price));
     }
   }, [groupId, groups, retailPrice]);
@@ -71,32 +72,107 @@ export function RapidPairWorkflow({
   }, [initialTag]);
 
   async function handleCreateGroup() {
-    if (!newGroupTitle.trim() || !newGroupPrice) return;
-    setFeedback(null);
-    const res = await fetch("/api/inventory/groups", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: newGroupTitle.trim(),
-        fabric_note: newGroupFabric.trim() || null,
-        base_price: Number(newGroupPrice),
-      }),
-    });
-    const data = (await res.json()) as {
-      error?: string;
-      group?: { id: string; base_price: number };
-    };
-    if (!res.ok || !data.group) {
-      setFeedback({ type: "err", text: data.error || "Failed to create group" });
+    if (!newGroupTitle.trim()) {
+      setFeedback({ type: "err", text: "Enter a group title." });
       return;
     }
-    setGroupId(data.group.id);
-    setRetailPrice(String(data.group.base_price));
-    setNewGroupOpen(false);
-    setNewGroupTitle("");
-    setNewGroupFabric("");
-    setNewGroupPrice("");
-    onGroupCreated();
+    setFeedback(null);
+    setCreatingGroup(true);
+    try {
+      const res = await fetch("/api/inventory/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: newGroupTitle.trim(),
+          fabric_note: newGroupFabric.trim() || null,
+          base_price: 0,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string | { message?: string };
+        group?: { id: string; base_price: number };
+      };
+      if (!res.ok || !data.group) {
+        const msg =
+          typeof data.error === "object" ? data.error?.message : data.error;
+        setFeedback({ type: "err", text: msg || "Failed to create group" });
+        return;
+      }
+      setGroupId(data.group.id);
+      setNewGroupOpen(false);
+      setNewGroupTitle("");
+      setNewGroupFabric("");
+      setFeedback({ type: "ok", text: "Group created!" });
+      onGroupCreated();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to create group",
+      });
+    } finally {
+      setCreatingGroup(false);
+    }
+  }
+
+  function toggleSizeSelection(sz: string) {
+    setSelectedSizes((prev) => {
+      if (prev.includes(sz)) {
+        return prev.length === 1 ? prev : prev.filter((s) => s !== sz);
+      }
+      return [...prev, sz];
+    });
+  }
+
+  async function handleAutoAssignSelectedSizes() {
+    if (selectedSizes.length === 0) {
+      setFeedback({ type: "err", text: "Select at least 1 size." });
+      return;
+    }
+    setAssigningQr(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/qr/pool?status=available", { cache: "no-store" });
+      const data = (await res.json().catch(() => null)) as {
+        tags?: Array<{ id: string; tag_code: string; status: string }>;
+        error?: string | { message?: string };
+      } | null;
+      if (!res.ok || !data?.tags) {
+        const msg =
+          typeof data?.error === "object" ? data?.error?.message : data?.error;
+        setFeedback({
+          type: "err",
+          text: msg || "Could not load available QR tags. Ask Owner/Admin to generate a QR batch.",
+        });
+        return;
+      }
+      const usedIds = new Set(slots.map((s) => s.qr_tag_id));
+      const available = data.tags.filter((t) => t.status === "available" && !usedIds.has(t.id));
+      if (available.length < selectedSizes.length) {
+        setFeedback({
+          type: "err",
+          text: `Only ${available.length} available QR tag(s) left, but ${selectedSizes.length} size(s) selected. Generate more QR tags or select fewer sizes.`,
+        });
+        return;
+      }
+      const newSlots: TagSlot[] = selectedSizes.map((sz, idx) => ({
+        qr_tag_id: available[idx].id,
+        tag_code: available[idx].tag_code,
+        size_code: sz,
+        shelf_note: shelfInput.trim(),
+      }));
+      setSlots((prev) => [...prev, ...newSlots]);
+      setFeedback({
+        type: "ok",
+        text: `Assigned ${newSlots.length} QR tag(s) for sizes: ${selectedSizes.join(", ")}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to auto-assign QR tags",
+      });
+    } finally {
+      setAssigningQr(false);
+    }
   }
 
   async function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -165,13 +241,17 @@ export function RapidPairWorkflow({
       setFeedback({ type: "err", text: `Tag ${tag.tag_code} is already in this list.` });
       return;
     }
+    const nextSize =
+      selectedSizes.find((sz) => !slots.some((s) => s.size_code === sz)) ??
+      selectedSizes[0] ??
+      "M";
     setSlots((prev) => [
       ...prev,
       {
         qr_tag_id: tag.id,
         tag_code: tag.tag_code,
-        size_code: sizeInput,
-        shelf_note: shelfInput,
+        size_code: nextSize,
+        shelf_note: shelfInput.trim(),
       },
     ]);
     setTagInput("");
@@ -248,39 +328,35 @@ export function RapidPairWorkflow({
             <option value="">Choose group...</option>
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.group_code} — {g.title} (₹{g.base_price})
+                {g.group_code} — {g.title}
+                {g.base_price > 0 ? ` (₹${g.base_price})` : ""}
               </option>
             ))}
           </select>
         ) : (
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <input
               type="text"
-              placeholder="Title (e.g. Chanderi Festive Set)"
+              placeholder="Group Title (e.g. Chanderi Festive Set) *"
               value={newGroupTitle}
               onChange={(e) => setNewGroupTitle(e.target.value)}
-              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Fabric (e.g. Cotton Silk)"
-              value={newGroupFabric}
-              onChange={(e) => setNewGroupFabric(e.target.value)}
-              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+              className="min-h-[44px] rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
             />
             <div className="flex gap-2">
               <input
-                type="number"
-                placeholder="Base ₹"
-                value={newGroupPrice}
-                onChange={(e) => setNewGroupPrice(e.target.value)}
-                className="w-full rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+                type="text"
+                placeholder="Fabric (optional, e.g. Cotton Silk)"
+                value={newGroupFabric}
+                onChange={(e) => setNewGroupFabric(e.target.value)}
+                className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
               />
               <button
                 type="button"
+                disabled={creatingGroup}
                 onClick={handleCreateGroup}
-                className="shrink-0 rounded-xl bg-[var(--ink)] px-3 py-2 text-xs font-semibold text-white"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[var(--ink)] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
               >
+                {creatingGroup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Create
               </button>
             </div>
@@ -434,44 +510,85 @@ export function RapidPairWorkflow({
           </div>
       </div>
 
-      {/* Scan Tags (Clone × N Pieces) */}
+      {/* Scan Tags (Multi-Size & Rack Placement) */}
       <div className="rounded-2xl border border-[var(--line)] bg-white p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-semibold text-[var(--ink)]">
-            3. Pair Physical QR Tag(s)
+            3. Sizes, Rack Location &amp; QR Tag(s)
           </label>
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
             <Copy className="h-3 w-3" />
-            Clone Photo × {slots.length || 1}
+            Clone Photo × {slots.length || selectedSizes.length || 1}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={sizeInput}
-            onChange={(e) => setSizeInput(e.target.value)}
-            className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
-          >
-            {SIZE_OPTIONS.map((sz) => (
-              <option key={sz} value={sz}>
-                Size: {sz}
-              </option>
-            ))}
-          </select>
+        {/* Multi-Select Sizes */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-[var(--ink)]">
+              Select Sizes ({selectedSizes.length} selected)
+            </span>
+            <span className="text-[var(--muted)]">Tap multiple to generate a QR for each</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {SIZE_OPTIONS.map((sz) => {
+              const active = selectedSizes.includes(sz);
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => toggleSizeSelection(sz)}
+                  className={`min-h-[40px] min-w-[46px] rounded-xl border px-3 text-xs font-bold transition ${
+                    active
+                      ? "border-[#1C1917] bg-[#1C1917] text-white"
+                      : "border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] hover:border-[var(--accent)]"
+                  }`}
+                >
+                  {sz}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Rack / Shelf Location */}
+        <div className="space-y-1">
+          <label className="text-[11px] font-semibold text-[var(--ink)]">
+            Rack / Shelf to be Placed
+          </label>
           <input
             type="text"
-            placeholder="Shelf note (e.g. Rack B2)"
+            placeholder="e.g. Rack B2 · Shelf 1 · Bridal Section"
             value={shelfInput}
-            onChange={(e) => setShelfInput(e.target.value)}
-            className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            onChange={(e) => {
+              const val = e.target.value;
+              setShelfInput(val);
+              setSlots((prev) => prev.map((s) => ({ ...s, shelf_note: val })));
+            }}
+            className="min-h-[44px] w-full rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
           />
         </div>
+
+        {/* Auto-Assign QR for Selected Sizes */}
+        <button
+          type="button"
+          disabled={assigningQr || selectedSizes.length === 0}
+          onClick={() => void handleAutoAssignSelectedSizes()}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#B45309] bg-[#FFFBEB] px-3.5 text-xs font-bold text-[#B45309] hover:bg-amber-100 disabled:opacity-55"
+        >
+          {assigningQr ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <QrCode className="h-4 w-4" />
+          )}
+          Generate / Assign QR for {selectedSizes.length} Selected Size{selectedSizes.length === 1 ? "" : "s"} ({selectedSizes.join(", ")})
+        </button>
 
         <div className="flex gap-2">
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2.5 text-xs font-semibold text-white"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2.5 text-xs font-semibold text-white"
           >
             <QrCode className="h-4 w-4" />
             Scan Tag
@@ -481,12 +598,13 @@ export function RapidPairWorkflow({
             placeholder="Or type suffix (0412)"
             value={tagInput}
             onChange={(e) => setTagInput(e.target.value)}
-            className="flex-1 rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
+            className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
           />
           <button
             type="button"
+            aria-label="Add tag code"
             onClick={() => tagInput.trim() && addTagByQuery(tagInput)}
-            className="rounded-xl bg-[var(--ink)] px-3.5 py-2 text-xs font-semibold text-white"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl bg-[var(--ink)] px-3.5 py-2 text-xs font-semibold text-white"
           >
             <Plus className="h-4 w-4" />
           </button>
