@@ -79,9 +79,9 @@ export function UpiQrModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl border border-[#E6DDD0] bg-white p-5 shadow-2xl">
-        <div className="flex items-start justify-between gap-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-xs">
+      <div className="flex max-h-[92dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-[#E6DDD0] bg-white shadow-2xl">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#F3EDE4] px-5 py-3.5">
           <div>
             <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
               <QrCode className="h-3.5 w-3.5" /> {title}
@@ -94,11 +94,13 @@ export function UpiQrModal({
             type="button"
             onClick={onClose}
             aria-label="Close UPI QR"
-            className="rounded-xl p-1.5 text-[#78716C] hover:bg-[#FAF7F2] hover:text-[#1C1917]"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#78716C] hover:bg-[#FAF7F2] hover:text-[#1C1917]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
+
+        <div className="flex-1 overflow-y-auto space-y-4 px-5 py-4">
 
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
@@ -124,7 +126,7 @@ export function UpiQrModal({
           </div>
         ) : (
           <div className="flex flex-col items-center gap-2.5">
-            <div className="flex h-[240px] w-[240px] items-center justify-center rounded-2xl border-2 border-[#1C1917] bg-white p-2 shadow-inner">
+            <div className="flex h-[216px] w-[216px] sm:h-[240px] sm:w-[240px] items-center justify-center rounded-2xl border-2 border-[#1C1917] bg-white p-2 shadow-inner">
               {dataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -165,11 +167,13 @@ export function UpiQrModal({
           </p>
         )}
 
-        <div className="flex gap-2">
+        </div>
+
+        <div className="safe-pb flex shrink-0 flex-col gap-2 border-t border-[#F3EDE4] px-5 py-3 sm:flex-row">
           {upiUri && (
             <a
               href={upiUri}
-              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
             >
               <ExternalLink className="h-3.5 w-3.5" /> Open UPI App
             </a>
@@ -177,7 +181,7 @@ export function UpiQrModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center rounded-xl border border-[#E6DDD0] bg-white text-xs font-bold text-[#1C1917] hover:bg-[#FAF7F2]"
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-[#E6DDD0] bg-white text-xs font-bold text-[#1C1917] hover:bg-[#FAF7F2]"
           >
             Done
           </button>

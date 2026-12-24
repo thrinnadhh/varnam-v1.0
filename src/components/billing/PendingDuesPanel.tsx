@@ -481,30 +481,30 @@ export function PendingDuesPanel({ shopConfig, onCountChange }: PendingDuesPanel
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-[#F3EDE4] pt-3">
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#F3EDE4] pt-3 sm:flex sm:flex-wrap">
                   <button
                     type="button"
                     onClick={() => openCollectModal(due)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 text-xs font-bold text-white"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 text-xs font-bold text-white"
                   >
-                    <IndianRupee className="h-3.5 w-3.5" /> Collect Balance
+                    <IndianRupee className="h-3.5 w-3.5 shrink-0" /> Collect Balance
                   </button>
                   {due.customer_phone && (
                     <a
                       href={buildReminderLink(due)}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
                     >
-                      <Share2 className="h-3.5 w-3.5" /> WhatsApp Reminder
+                      <Share2 className="h-3.5 w-3.5 shrink-0" /> WhatsApp
                     </a>
                   )}
                   <button
                     type="button"
                     onClick={() => setSlipData(toReceiptData(due))}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3.5 text-xs font-semibold text-[#1C1917]"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3.5 text-xs font-semibold text-[#1C1917]"
                   >
-                    <Printer className="h-3.5 w-3.5" /> Print Slip
+                    <Printer className="h-3.5 w-3.5 shrink-0" /> Print Slip
                   </button>
                 </div>
               </div>
@@ -515,8 +515,8 @@ export function PendingDuesPanel({ shopConfig, onCountChange }: PendingDuesPanel
 
       {/* Collect Balance Modal */}
       {activeDue && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md space-y-4 rounded-3xl border border-[#E6DDD0] bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-xs">
+          <div className="safe-pb max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border border-[#E6DDD0] bg-white p-5 shadow-2xl">
             {settledResult ? (
               <div className="space-y-4 text-center">
                 <CheckCircle2 className="mx-auto h-11 w-11 text-emerald-600" />

@@ -19,6 +19,8 @@ import {
   ShieldAlert,
   FolderLock,
   Truck,
+  Menu,
+  X,
 } from "lucide-react";
 import { can, canAccessRoute, getLandingRouteForRole } from "@/lib/permissions";
 import { hasPermission } from "@/lib/rbac/permissions";
@@ -52,8 +54,22 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, role, loading } = useStaffSession();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [activeTab, setActiveTab] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -112,14 +128,138 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
     { href: "/admin/graph", label: "Graph", icon: Layers, show: hasPermission(role, "inventory:graph_view") },
   ].filter((t) => t.show);
 
+  const filteredAdminLinks = ADMIN_LINKS.filter((l) => {
+    if (!can(role, l.perm)) return false;
+    if (l.href === "/admin/approvals" && role === "admin" && user.canApprovePrices === false) {
+      return false;
+    }
+    return true;
+  });
+
+  const isLinkActive = (href: string) =>
+    href === "/admin"
+      ? pathname === "/admin"
+      : href === "/admin/staff?tab=audit-logs"
+      ? pathname === "/admin/staff" && activeTab === "audit-logs"
+      : href === "/admin/staff"
+      ? pathname.startsWith("/admin/staff") && activeTab !== "audit-logs"
+      : pathname.startsWith(href);
+
   return (
-    <div className="flex min-h-screen bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)]">
+    <div className="flex min-h-[100dvh] bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)]">
       <IdleLockGuard />
       <OwnerNoticePopup enabled={isAdminLayout} />
+      {isAdminLayout && mobileMenuOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileMenuOpen(false)}
+            className="absolute inset-0 bg-black/45 backdrop-blur-xs"
+          />
+          <aside className="relative z-10 flex h-[100dvh] w-[min(84vw,300px)] flex-col bg-[var(--bg-sidebar,#0B1B3D)] text-[var(--sidebar-text,#E2E8F0)] shadow-2xl">
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
+              <Link
+                href="/admin"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex min-h-[44px] items-center gap-2 font-bold text-[var(--sidebar-active,#D97706)]"
+              >
+                <QrCode className="h-5 w-5" />
+                <span className="text-[var(--sidebar-text,#E2E8F0)]">Varnam</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close menu"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5 text-xs">
+              <span className="truncate font-mono font-semibold text-white/90">{user.shopCode}</span>
+              <span className="shrink-0 rounded-full bg-[var(--sidebar-active,#D97706)]/25 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                {formatRoleLabel(role)}
+              </span>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto space-y-1 p-3">
+              {filteredAdminLinks.map((item) => {
+                const active = isLinkActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={cn(
+                      "flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition",
+                      active
+                        ? "bg-[var(--sidebar-active,#D97706)] text-white shadow-sm"
+                        : "text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10"
+                    )}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+
+              <div className="mt-5 border-t border-white/10 pt-3 space-y-1">
+                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[var(--sidebar-text,#E2E8F0)]/55">
+                  Floor Tools
+                </p>
+                <Link
+                  href="/scan"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10"
+                >
+                  <QrCode className="h-4 w-4 shrink-0" /> Floor Scanner
+                </Link>
+                <Link
+                  href="/intake"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10"
+                >
+                  <PlusCircle className="h-4 w-4 shrink-0" /> Rapid Intake
+                </Link>
+                <Link
+                  href="/billing"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10"
+                >
+                  <ReceiptIndianRupee className="h-4 w-4 shrink-0" /> Counter Billing
+                </Link>
+              </div>
+            </nav>
+
+            <div className="safe-pb border-t border-white/10 p-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  setMobileMenuOpen(false);
+                  await createClient().auth.signOut().catch(() => {});
+                  router.push("/login");
+                }}
+                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10 hover:text-rose-200"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                Sign Out
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {isAdminLayout && (
         <aside
           className={cn(
-            "no-print hidden lg:flex lg:flex-col border-r border-white/10 bg-[var(--bg-sidebar,#0B1B3D)] text-[var(--sidebar-text,#E2E8F0)] transition-all",
+            "no-print hidden lg:flex lg:flex-col shrink-0 border-r border-white/10 bg-[var(--bg-sidebar,#0B1B3D)] text-[var(--sidebar-text,#E2E8F0)] transition-all",
             collapsed ? "w-18" : "w-60"
           )}
         >
@@ -134,28 +274,15 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setCollapsed((v) => !v)}
               aria-label="Toggle sidebar"
-              className="rounded-lg p-1.5 text-[var(--sidebar-text,#E2E8F0)]/70 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[var(--sidebar-text,#E2E8F0)]/70 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]"
             >
               {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
           </div>
 
           <nav className="flex-1 space-y-1 p-3">
-            {ADMIN_LINKS.filter((l) => {
-              if (!can(role, l.perm)) return false;
-              if (l.href === "/admin/approvals" && role === "admin" && user.canApprovePrices === false) {
-                return false;
-              }
-              return true;
-            }).map((item) => {
-              const active =
-                item.href === "/admin"
-                  ? pathname === "/admin"
-                  : item.href === "/admin/staff?tab=audit-logs"
-                  ? pathname === "/admin/staff" && activeTab === "audit-logs"
-                  : item.href === "/admin/staff"
-                  ? pathname.startsWith("/admin/staff") && activeTab !== "audit-logs"
-                  : pathname.startsWith(item.href);
+            {filteredAdminLinks.map((item) => {
+              const active = isLinkActive(item.href);
               return (
                 <Link
                   key={item.href}
@@ -208,38 +335,55 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 px-4 backdrop-blur lg:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link href={getLandingRouteForRole(role)} className="inline-flex items-center gap-1.5 font-bold text-[var(--accent-action,#D97706)] lg:hidden">
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 px-2.5 backdrop-blur sm:px-4 lg:px-6">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+            {isAdminLayout && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open navigation menu"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--primary-text,#0B1B3D)] hover:bg-black/5 lg:hidden"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+            )}
+            <Link
+              href={getLandingRouteForRole(role)}
+              aria-label="Varnam home"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl font-bold text-[var(--accent-action,#D97706)] lg:hidden"
+            >
               <QrCode className="h-5 w-5" />
             </Link>
             {canSwitchBranch ? (
-              <BranchSwitcher />
+              <div className="min-w-0 max-w-[140px] sm:max-w-[220px]">
+                <BranchSwitcher />
+              </div>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border,#E6DDD0)] bg-[var(--bg-canvas,#FAF8F5)] px-3 py-1 text-xs font-mono font-semibold text-[var(--primary-text,#0B1B3D)]">
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--card-border,#E6DDD0)] bg-[var(--bg-canvas,#FAF8F5)] px-2.5 py-1 text-xs font-mono font-semibold text-[var(--primary-text,#0B1B3D)]">
                 {user.shopCode}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <FeedbackButton />
             {pendingCount > 0 && (
               <Link
                 href={isAdminLayout ? "/admin/qr-studio" : "/billing"}
-                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 tabular-nums"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 tabular-nums"
               >
-                <AlertTriangle className="h-3 w-3 text-amber-600" />
-                {pendingCount} Unclip
+                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+                <span className="tabular-nums">{pendingCount}</span>
+                <span className="hidden sm:inline">Unclip</span>
               </Link>
             )}
-            <span className="rounded-full bg-[var(--accent-action,#D97706)]/12 px-2.5 py-1 text-[11px] font-bold text-[var(--accent-action,#D97706)]">
+            <span className="max-w-[100px] truncate rounded-full bg-[var(--accent-action,#D97706)]/12 px-2.5 py-1 text-[11px] font-bold text-[var(--accent-action,#D97706)] sm:max-w-none">
               {formatRoleLabel(role)}
             </span>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 pb-24 lg:px-6 lg:pb-10">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-28 sm:px-4 sm:py-5 lg:px-6 lg:pb-10">
           {allowed ? (
             children
           ) : (
@@ -260,8 +404,8 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           )}
         </main>
 
-        <nav className={cn("no-print fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 backdrop-blur", isAdminLayout ? "lg:hidden" : "md:hidden")}>
-          <div className="grid px-2 py-1" style={{ gridTemplateColumns: `repeat(${Math.max(1, bottomTabs.length)}, minmax(0, 1fr))` }}>
+        <nav className={cn("no-print safe-pb fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--card-border,#E6DDD0)] bg-[var(--card-bg,#FFFFFF)]/95 backdrop-blur", isAdminLayout ? "lg:hidden" : "md:hidden")}>
+          <div className="grid px-1.5 py-1" style={{ gridTemplateColumns: `repeat(${Math.max(1, bottomTabs.length)}, minmax(0, 1fr))` }}>
             {bottomTabs.map((t) => {
               const active = pathname === t.href || (t.href !== "/scan" && pathname.startsWith(t.href));
               return (
@@ -269,11 +413,11 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                   key={t.href}
                   href={t.href}
                   className={cn(
-                    "flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold",
+                    "flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold whitespace-nowrap",
                     active ? "text-[var(--accent-action,#D97706)]" : "text-[var(--muted)]"
                   )}
                 >
-                  <t.icon className="h-5 w-5" />
+                  <t.icon className="h-5 w-5 shrink-0" />
                   {t.label}
                 </Link>
               );

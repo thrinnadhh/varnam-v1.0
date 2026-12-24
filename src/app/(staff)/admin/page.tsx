@@ -203,7 +203,7 @@ function AdminOverviewInner() {
           <SubscriptionUsageCard />
 
           {/* KPI Grid */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                 Net Sales

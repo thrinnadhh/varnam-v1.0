@@ -124,8 +124,8 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
       {/* Collapsible Left Sidebar Drawer */}
       {menuOpen && (
         <div className="fixed inset-0 z-50 flex">
-          <div className="fixed inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
-          <aside className="relative z-10 flex w-72 flex-col bg-white p-5 shadow-2xl">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-xs" onClick={() => setMenuOpen(false)} />
+          <aside className="relative z-10 flex h-[100dvh] w-[min(84vw,288px)] flex-col bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#E6DDD0] pb-4">
               <div>
                 <p className="font-serif text-xl font-semibold text-[#1C1917]">Varnam</p>
@@ -136,13 +136,14 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setMenuOpen(false)}
-                className="rounded-full p-1.5 hover:bg-[#F3EDE4]"
+                aria-label="Close navigation menu"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-[#F3EDE4]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <nav className="mt-4 flex-1 space-y-1.5">
+            <nav className="mt-4 flex-1 overflow-y-auto space-y-1.5">
               {navItems.map((item) => {
                 const baseHref = item.href.split("?")[0];
                 const active = pathname === baseHref;
@@ -165,7 +166,7 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
             </nav>
 
             {!customerLocked && (
-              <div className="border-t border-[#E6DDD0] pt-4">
+              <div className="safe-pb border-t border-[#E6DDD0] pt-4">
                 <button
                   type="button"
                   onClick={async () => {

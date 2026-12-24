@@ -395,14 +395,14 @@ export function EstimatesPanel({ shopConfig, onCountChange, onConverted }: Estim
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 border-t border-[#F3EDE4] pt-3">
+                <div className="grid grid-cols-2 gap-2 border-t border-[#F3EDE4] pt-3 sm:flex sm:flex-wrap">
                   {row.status === "open" && (
                     <button
                       type="button"
                       onClick={() => openConvertModal(row)}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 text-xs font-bold text-white"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#B45309] px-3.5 text-xs font-bold text-white"
                     >
-                      <ArrowRightLeft className="h-3.5 w-3.5" /> Convert to Bill
+                      <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" /> Convert to Bill
                     </button>
                   )}
                   {waPickup && (
@@ -410,25 +410,25 @@ export function EstimatesPanel({ shopConfig, onCountChange, onConverted }: Estim
                       href={waPickup}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white"
                     >
-                      <Share2 className="h-3.5 w-3.5" /> WhatsApp Pickup Ready
+                      <Share2 className="h-3.5 w-3.5 shrink-0" /> WhatsApp Ready
                     </a>
                   )}
                   <button
                     type="button"
                     onClick={() => setSlipData(toSlip(row))}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3.5 text-xs font-semibold text-[#1C1917]"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3.5 text-xs font-semibold text-[#1C1917]"
                   >
-                    <Printer className="h-3.5 w-3.5" /> Print Slip
+                    <Printer className="h-3.5 w-3.5 shrink-0" /> Print Slip
                   </button>
                   {row.status === "open" && (
                     <button
                       type="button"
                       onClick={() => void handleCancel(row)}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700"
                     >
-                      <XCircle className="h-3.5 w-3.5" /> Cancel
+                      <XCircle className="h-3.5 w-3.5 shrink-0" /> Cancel
                     </button>
                   )}
                 </div>
@@ -440,12 +440,12 @@ export function EstimatesPanel({ shopConfig, onCountChange, onConverted }: Estim
 
       {/* Convert to Bill Modal */}
       {convertingRow && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-xs">
           <form
             onSubmit={handleConvert}
-            className="w-full max-w-sm space-y-4 rounded-3xl border border-[#E6DDD0] bg-white p-5 text-xs shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl border border-[#E6DDD0] bg-white text-xs shadow-2xl"
           >
-            <div className="flex items-start justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#F3EDE4] px-5 py-3.5">
               <div>
                 <h3 className="font-serif text-lg font-bold text-[#1C1917]">Convert to Tax Invoice</h3>
                 <p className="text-[11px] text-[#78716C]">{convertingRow.estimate_number}</p>
@@ -453,11 +453,13 @@ export function EstimatesPanel({ shopConfig, onCountChange, onConverted }: Estim
               <button
                 type="button"
                 onClick={() => setConvertingRow(null)}
-                className="rounded-lg p-1 text-[#78716C] hover:bg-[#FAF7F2]"
+                aria-label="Close convert modal"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[#78716C] hover:bg-[#FAF7F2]"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
+            <div className="flex-1 overflow-y-auto space-y-4 px-5 py-4">
 
             <div className="flex items-center justify-between rounded-xl bg-[#FAF7F2] px-3.5 py-2.5 font-bold">
               <span>Grand Total</span>
@@ -520,14 +522,17 @@ export function EstimatesPanel({ shopConfig, onCountChange, onConverted }: Estim
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={convertBusy}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#B45309] font-bold text-white disabled:opacity-50"
-            >
-              {convertBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              Confirm &amp; Issue Bill
-            </button>
+            </div>
+            <div className="safe-pb shrink-0 border-t border-[#F3EDE4] px-5 py-3">
+              <button
+                type="submit"
+                disabled={convertBusy}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#B45309] font-bold text-white disabled:opacity-50"
+              >
+                {convertBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                Confirm &amp; Issue Bill
+              </button>
+            </div>
           </form>
         </div>
       )}

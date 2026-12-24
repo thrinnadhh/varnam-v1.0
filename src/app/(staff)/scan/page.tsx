@@ -87,13 +87,14 @@ export default function ScanPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tag suffix (0001), VRN-0001, or VQDJXK"
-            className="min-h-[48px] flex-1 rounded-xl border border-[var(--line)] px-3.5 text-sm font-mono outline-none focus:border-[var(--accent)]"
+            placeholder="0001, VRN-0001, or VQDJXK"
+            className="min-h-[48px] min-w-0 flex-1 rounded-xl border border-[var(--line)] px-3.5 text-sm font-mono outline-none focus:border-[var(--accent)]"
           />
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-white"
+            aria-label="Lookup QR tag"
+            className="inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] px-4 text-white"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
           </button>

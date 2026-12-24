@@ -248,6 +248,7 @@ export default function ReceiptPublicPage({
         <div className="stitch-divider" />
 
         <section className="py-3">
+        <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-[11px] text-[var(--ink-muted)]">
@@ -293,8 +294,8 @@ export default function ReceiptPublicPage({
                         <span className="text-[10px] font-bold text-[#DC2626]">Returned</span>
                       )}
                     </td>
-                    <td className="py-2 text-center tabular-nums">{it.qty}</td>
-                    <td className="py-2 text-right font-bold tabular-nums">
+                    <td className="whitespace-nowrap py-2 text-center tabular-nums">{it.qty}</td>
+                    <td className="whitespace-nowrap py-2 text-right font-bold tabular-nums">
                       {formatInr(it.line_total)}
                     </td>
                   </tr>
@@ -302,6 +303,7 @@ export default function ReceiptPublicPage({
               })}
             </tbody>
           </table>
+        </div>
         </section>
 
         <div className="stitch-divider" />

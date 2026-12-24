@@ -109,6 +109,28 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Prevent iOS/Android auto-zoom on form field focus without shrinking desktop inputs */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Subtle scrollbar hiding for horizontal pill tab strips on touch devices */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Tailoring stitch horizontal divider */
 .stitch-divider {
   border-top: 1px dashed var(--border-warm);
