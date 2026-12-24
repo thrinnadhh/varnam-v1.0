@@ -1118,6 +1118,332 @@ async function run() {
       .eq("id", shop1.shopId);
   }
 
+  // --- Suite I: Cash Manager Phase 2 (032_cash_manager_phase2.sql) ---
+  // Fresh JWTs so earlier F7 revoke does not confuse 401 vs 403
+  const sales1I = await signInAs(shop1.users.sales1);
+
+  // Save QA01 next_invoice_seq & tagged available piece for I1/I2
+  let i1EstId: string | null = null;
+  let i2InvId: string | null = null;
+  let i6SupId: string | null = null;
+  let i6BillId: string | null = null;
+  let taggedPieceId: string | null = null;
+  let taggedVariantId: string | null = null;
+  let taggedOrigStatus: string | null = null;
+  let seqBeforeI1 = 1;
+
+  if (serviceClient) {
+    const { data: sBefore } = await serviceClient
+      .from("shops")
+      .select("next_invoice_seq")
+      .eq("id", shop1.shopId)
+      .single();
+    seqBeforeI1 = Number(sBefore?.next_invoice_seq ?? 1);
+
+    const { data: pieceRow } = await serviceClient
+      .from("dress_items")
+      .select("id, variant_id, status, size_code, design_variants!inner(id, approval_status, retail_price)")
+      .eq("shop_id", shop1.shopId)
+      .eq("status", "available")
+      .eq("design_variants.approval_status", "approved")
+      .limit(1)
+      .maybeSingle();
+    if (pieceRow) {
+      taggedPieceId = pieceRow.id as string;
+      taggedVariantId = pieceRow.variant_id as string;
+      taggedOrigStatus = pieceRow.status as string;
+    }
+  }
+
+  // I1: cash1 creates Estimate/Alteration slip -> 201, EST-QA01-..., does NOT advance next_invoice_seq, leaves piece available
+  const i1Res = await apiReq(cash1.cookieHeader, "POST", "/api/billing/estimates", {
+    estimate_type: "alteration",
+    customer_name: "Meera Nair",
+    customer_phone: "9876501234",
+    pickup_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+    notes: "Suite I1 test alteration",
+    items: [
+      {
+        piece_id: taggedPieceId,
+        variant_id: taggedVariantId,
+        item_name: "Suite I1 Silk Saree",
+        size: "M",
+        qty: 1,
+        unit_price: 1500,
+        tax_rate: 5,
+        alteration_note: "Falls & pico",
+      },
+    ],
+  });
+  const i1Json = i1Res.json as { estimate_id?: string; id?: string; estimate_number?: string; estimate?: { id?: string; estimate_number?: string } } | null;
+  i1EstId = i1Json?.estimate_id ?? i1Json?.id ?? i1Json?.estimate?.id ?? null;
+  const i1Num = i1Json?.estimate_number ?? i1Json?.estimate?.estimate_number ?? "";
+  let seqAfterI1 = seqBeforeI1;
+  let pieceStatusAfterI1 = "unknown";
+  if (serviceClient) {
+    const { data: sAfter } = await serviceClient.from("shops").select("next_invoice_seq").eq("id", shop1.shopId).single();
+    seqAfterI1 = Number(sAfter?.next_invoice_seq ?? seqBeforeI1);
+    if (taggedPieceId) {
+      const { data: pAfter } = await serviceClient.from("dress_items").select("status").eq("id", taggedPieceId).single();
+      pieceStatusAfterI1 = String(pAfter?.status ?? "unknown");
+    }
+  }
+  record(
+    "I",
+    "I1: Estimate slip assigns EST-QA01-*, leaves next_invoice_seq & dress_item available",
+    i1Res.status === 201 &&
+      Boolean(i1EstId) &&
+      i1Num.startsWith("EST-QA01-") &&
+      seqAfterI1 === seqBeforeI1 &&
+      (!taggedPieceId || pieceStatusAfterI1 === "available"),
+    `status=${i1Res.status} estNo=${i1Num} seq=${seqBeforeI1}->${seqAfterI1} piece=${pieceStatusAfterI1}`
+  );
+
+  // I2: Cross-tenant convert by cash2 -> 403/404; valid convert by cash1 -> 200/201; duplicate convert -> 400/409
+  if (i1EstId) {
+    const i2Cross = await apiReq(cash2.cookieHeader, "POST", `/api/billing/estimates/${i1EstId}/convert`, {
+      payment_mode: "cash",
+      payments: [{ method: "cash", amount: 99999 }],
+    });
+    // Compute exact grand_total from DB for accurate cash payment
+    let estGrand = 1500;
+    if (serviceClient) {
+      const { data: eRow } = await serviceClient.from("estimates").select("grand_total").eq("id", i1EstId).single();
+      estGrand = Number(eRow?.grand_total ?? estGrand);
+    }
+    const i2Ok = await apiReq(cash1.cookieHeader, "POST", `/api/billing/estimates/${i1EstId}/convert`, {
+      payment_mode: "cash",
+      payments: [{ method: "cash", amount: estGrand }],
+    });
+    const i2Json = i2Ok.json as { invoice_id?: string; invoice?: { invoice_id?: string; id?: string } } | null;
+    i2InvId = i2Json?.invoice_id ?? i2Json?.invoice?.invoice_id ?? i2Json?.invoice?.id ?? null;
+    const i2Dup = await apiReq(cash1.cookieHeader, "POST", `/api/billing/estimates/${i1EstId}/convert`, {
+      payment_mode: "cash",
+      payments: [{ method: "cash", amount: estGrand }],
+    });
+    record(
+      "I",
+      "I2: Estimate convert blocks cross-tenant (403/404), converts once (200/201), blocks duplicate (400/409)",
+      (i2Cross.status === 403 || i2Cross.status === 404) &&
+        (i2Ok.status === 200 || i2Ok.status === 201) &&
+        (i2Dup.status === 400 || i2Dup.status === 409),
+      `cross=${i2Cross.status} ok=${i2Ok.status}(${truncBody(i2Ok.text, 80)}) dup=${i2Dup.status}`
+    );
+  } else {
+    record("I", "I2: Estimate convert tests (requires I1 estimate)", false, "I1 did not return estimate id");
+  }
+
+  // I3: Cash drawer entries + expectedCashInHand + max_cash_out_without_pin PIN gate + owner-only setting
+  const i3Float = await apiReq(cash1.cookieHeader, "POST", "/api/billing/drawer", {
+    entry_type: "opening_float",
+    category: "Opening Float",
+    amount: 2000,
+    note: "Suite I3 float",
+  });
+  const i3Out = await apiReq(cash1.cookieHeader, "POST", "/api/billing/drawer", {
+    entry_type: "cash_out",
+    category: "Petty Expense",
+    amount: 300,
+    note: "Suite I3 tea",
+  });
+  const i3Drop = await apiReq(cash1.cookieHeader, "POST", "/api/billing/drawer", {
+    entry_type: "owner_drop",
+    category: "Safe Drop",
+    amount: 1000,
+    note: "Suite I3 drop",
+  });
+  const i3Get = await apiReq(cash1.cookieHeader, "GET", "/api/billing/drawer");
+  const i3GetJson = i3Get.json as { summary?: { openingFloat?: number; cashOut?: number; ownerDrops?: number; expectedCashInHand?: number; cashCollected?: number; cashIn?: number; cashRefunds?: number } } | null;
+  const s = i3GetJson?.summary;
+  const mathOk = Boolean(
+    s &&
+    Math.abs((s.expectedCashInHand ?? -999999) - ((s.openingFloat ?? 0) + (s.cashCollected ?? 0) + (s.cashIn ?? 0) - (s.cashRefunds ?? 0) - (s.cashOut ?? 0) - (s.ownerDrops ?? 0))) < 0.01
+  );
+  // Over-threshold cash_out without PIN -> 403
+  const i3NoPin = await apiReq(cash1.cookieHeader, "POST", "/api/billing/drawer", {
+    entry_type: "cash_out",
+    category: "Vendor Courier",
+    amount: 1500,
+    note: "Suite I3 over cap no pin",
+  });
+  // Set known Owner PIN temporarily on QA01 to test valid PIN acceptance
+  let origPinHash: string | null = null;
+  const testPin = "4829";
+  if (serviceClient) {
+    const { data: pRow } = await serviceClient.from("shops").select("staff_pin_hash").eq("id", shop1.shopId).single();
+    origPinHash = (pRow?.staff_pin_hash as string | null) ?? null;
+    const { hashStaffPin } = await import("../src/lib/qr-tokens");
+    await serviceClient.from("shops").update({ staff_pin_hash: hashStaffPin(testPin), max_cash_out_without_pin: 1000 }).eq("id", shop1.shopId);
+  }
+  const i3WithPin = await apiReq(cash1.cookieHeader, "POST", "/api/billing/drawer", {
+    entry_type: "cash_out",
+    category: "Vendor Courier",
+    amount: 1500,
+    note: "Suite I3 over cap with pin",
+    owner_pin: testPin,
+  });
+  if (serviceClient) {
+    await serviceClient.from("shops").update({ staff_pin_hash: origPinHash }).eq("id", shop1.shopId);
+  }
+  const i3AdminCap = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", {
+    max_cash_out_without_pin: 5000,
+  });
+  record(
+    "I",
+    "I3: Cash drawer math, >cap PIN gate (403/201), and owner-only max_cash_out_without_pin (403)",
+    i3Float.status === 201 &&
+      i3Out.status === 201 &&
+      i3Drop.status === 201 &&
+      i3Get.status === 200 &&
+      mathOk &&
+      i3NoPin.status === 403 &&
+      i3WithPin.status === 201 &&
+      i3AdminCap.status === 403,
+    `float=${i3Float.status} out=${i3Out.status} drop=${i3Drop.status} mathOk=${mathOk} noPin=${i3NoPin.status} withPin=${i3WithPin.status} adminCap=${i3AdminCap.status}`
+  );
+
+  // I4: Phase 2 RPCs strictly service_role only (anon & cash1 denied)
+  const phase2Rpcs: Array<[string, Record<string, unknown>]> = [
+    ["create_estimate_slip", { p_shop_id: shop1.shopId, p_branch_id: shop1.branchAId, p_payload: {}, p_actor_id: shop1.users.cash1.userId, p_actor_name: "c" }],
+    ["convert_estimate_to_invoice", { p_shop_id: shop1.shopId, p_estimate_id: shop1.shopId, p_payload: {}, p_actor_id: shop1.users.cash1.userId }],
+    ["record_cash_drawer_entry", { p_shop_id: shop1.shopId, p_branch_id: shop1.branchAId, p_entry_type: "cash_in", p_category: "x", p_amount: 1, p_note: "x", p_pin_verified: false, p_actor_id: shop1.users.cash1.userId, p_actor_name: "c" }],
+    ["create_purchase_bill", { p_shop_id: shop1.shopId, p_branch_id: shop1.branchAId, p_supplier_id: shop1.shopId, p_bill_number: "B1", p_bill_date: "2026-12-24", p_due_date: null, p_subtotal: 1, p_tax_amount: 0, p_grand_total: 1, p_initial_paid: 0, p_initial_method: null, p_initial_ref: null, p_notes: null, p_actor_id: shop1.users.cash1.userId, p_actor_name: "c" }],
+    ["record_supplier_payment", { p_shop_id: shop1.shopId, p_purchase_bill_id: shop1.shopId, p_amount: 1, p_method: "cash", p_reference_no: null, p_note: null, p_actor_id: shop1.users.cash1.userId, p_actor_name: "c" }],
+  ];
+  let allRpcsBlocked = true;
+  const rpcSummary: string[] = [];
+  for (const [fn, args] of phase2Rpcs) {
+    const aRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const cRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${cash1.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const aOk = aRes.status === 401 || aRes.status === 403 || (await aRes.text()).includes("42501");
+    const cOk = cRes.status === 401 || cRes.status === 403 || (await cRes.text()).includes("42501");
+    if (!aOk || !cOk) allRpcsBlocked = false;
+    rpcSummary.push(`${fn}:${aRes.status}/${cRes.status}`);
+  }
+  record("I", "I4: All 5 Phase 2 RPCs blocked for anon & cash1 (401/403/42501)", allRpcsBlocked, rpcSummary.join(", "));
+
+  // I5: Suppliers & Purchases APIs 403 for sales1/cash1; direct PostgREST purchase_bills 401/403
+  const i5SalesSup = await apiReq(sales1I.cookieHeader, "GET", "/api/admin/suppliers");
+  const i5CashSup = await apiReq(cash1.cookieHeader, "POST", "/api/admin/suppliers", { name: "Blocked Sup" });
+  const i5SalesPur = await apiReq(sales1I.cookieHeader, "GET", "/api/admin/purchases");
+  const i5CashPur = await apiReq(cash1.cookieHeader, "POST", "/api/admin/purchases", { bill_number: "X" });
+  const i5PgAnon = await fetch(`${SUPABASE_URL}/rest/v1/purchase_bills?select=id`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` } });
+  const i5PgSales = await fetch(`${SUPABASE_URL}/rest/v1/purchase_bills?select=id`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${sales1I.token}` } });
+  const i5PgCash = await fetch(`${SUPABASE_URL}/rest/v1/purchase_bills?select=id`, { headers: { apikey: ANON_KEY, Authorization: `Bearer ${cash1.token}` } });
+  record(
+    "I",
+    "I5: Suppliers/Purchases blocked for sales1/cash1 (403) & direct PostgREST denied (401/403)",
+    i5SalesSup.status === 403 &&
+      i5CashSup.status === 403 &&
+      i5SalesPur.status === 403 &&
+      i5CashPur.status === 403 &&
+      (i5PgAnon.status === 401 || i5PgAnon.status === 403) &&
+      (i5PgSales.status === 401 || i5PgSales.status === 403) &&
+      (i5PgCash.status === 401 || i5PgCash.status === 403),
+    `api=${i5SalesSup.status}/${i5CashSup.status}/${i5SalesPur.status}/${i5CashPur.status} pg=${i5PgAnon.status}/${i5PgSales.status}/${i5PgCash.status}`
+  );
+
+  // I6: owner1 Supplier + Purchase Bill (50k, 20k paid -> 30k partial); owner2 blocked; overpayment 35k -> 400; 30k settles
+  const i6Sup = await apiReq(owner1.cookieHeader, "POST", "/api/admin/suppliers", {
+    name: `Suite I6 Looms ${Date.now()}`,
+    city: "Surat",
+  });
+  i6SupId = (i6Sup.json as { supplier?: { id?: string } } | null)?.supplier?.id ?? null;
+  if (i6SupId) {
+    const todayIsoDate = new Date().toISOString().slice(0, 10);
+    const i6Bill = await apiReq(owner1.cookieHeader, "POST", "/api/admin/purchases", {
+      supplier_id: i6SupId,
+      bill_number: `PB-I6-${Date.now()}`,
+      bill_date: todayIsoDate,
+      due_date: todayIsoDate,
+      subtotal: 47619.05,
+      tax_amount: 2380.95,
+      grand_total: 50000,
+      initial_paid: 20000,
+      initial_method: "bank_transfer",
+    });
+    const i6BillJson = i6Bill.json as { id?: string; bill_id?: string; balance_due?: number; payment_status?: string; bill?: { id?: string; balance_due?: number; payment_status?: string } } | null;
+    i6BillId = i6BillJson?.bill_id ?? i6BillJson?.id ?? i6BillJson?.bill?.id ?? null;
+    const initBal = Number(i6BillJson?.balance_due ?? i6BillJson?.bill?.balance_due ?? -1);
+    const initStatus = String(i6BillJson?.payment_status ?? i6BillJson?.bill?.payment_status ?? "");
+
+    const i6CrossPay = i6BillId
+      ? await apiReq(owner2.cookieHeader, "POST", `/api/admin/purchases/${i6BillId}/pay`, { amount: 1000, method: "cash" })
+      : { status: 0 };
+    const i6OverPay = i6BillId
+      ? await apiReq(owner1.cookieHeader, "POST", `/api/admin/purchases/${i6BillId}/pay`, { amount: 35000, method: "bank_transfer" })
+      : { status: 0 };
+    const i6Settle = i6BillId
+      ? await apiReq(owner1.cookieHeader, "POST", `/api/admin/purchases/${i6BillId}/pay`, { amount: 30000, method: "bank_transfer", note: "Final settlement" })
+      : { status: 0, json: null };
+    const sJson = i6Settle.json as {
+      balance_due?: number;
+      payment_status?: string;
+      bill?: { balance_due?: number; payment_status?: string };
+      result?: { balance_due?: number; payment_status?: string; bill?: { balance_due?: number; payment_status?: string } };
+    } | null;
+    const finalBal = Number(sJson?.result?.bill?.balance_due ?? sJson?.result?.balance_due ?? sJson?.balance_due ?? sJson?.bill?.balance_due ?? -1);
+    const finalStatus = String(sJson?.result?.bill?.payment_status ?? sJson?.result?.payment_status ?? sJson?.payment_status ?? sJson?.bill?.payment_status ?? "");
+    record(
+      "I",
+      "I6: Purchase Bill partial (30k due), cross-tenant blocked, overpay 400, settle to paid/0",
+      (i6Bill.status === 200 || i6Bill.status === 201) &&
+        initStatus === "partial" &&
+        Math.abs(initBal - 30000) < 0.01 &&
+        (i6CrossPay.status === 403 || i6CrossPay.status === 404) &&
+        i6OverPay.status === 400 &&
+        i6Settle.status === 200 &&
+        finalStatus === "paid" &&
+        finalBal === 0,
+      `bill=${i6Bill.status}(${initStatus}/${initBal}) cross=${i6CrossPay.status} over=${i6OverPay.status} settle=${i6Settle.status}(${finalStatus}/${finalBal})`
+    );
+  } else {
+    record("I", "I6: Supplier + Purchase Bill flow", false, fmtFail(i6Sup.status, i6Sup.text));
+  }
+
+  // I7: Low-stock alerts scoped to QA01 for owner1, 403 for sales1
+  const i7Owner = await apiReq(owner1.cookieHeader, "GET", "/api/admin/inventory/low-stock");
+  const i7Sales = await apiReq(sales1I.cookieHeader, "GET", "/api/admin/inventory/low-stock");
+  const leakedQA02InLowStock = String(i7Owner.text || "").includes(shop2.shopId);
+  record(
+    "I",
+    "I7: GET /api/admin/inventory/low-stock returns QA01-only for owner1 & 403 for sales1",
+    i7Owner.status === 200 && !leakedQA02InLowStock && i7Sales.status === 403,
+    `owner1=${i7Owner.status} leakedQA02=${leakedQA02InLowStock} sales1=${i7Sales.status}`
+  );
+
+  // Clean up Suite I test fixtures
+  if (serviceClient) {
+    if (i2InvId) {
+      await serviceClient.from("invoice_payments").delete().eq("invoice_id", i2InvId);
+      await serviceClient.from("invoice_items").delete().eq("invoice_id", i2InvId);
+      await serviceClient.from("invoices").delete().eq("id", i2InvId);
+    }
+    if (i1EstId) {
+      await serviceClient.from("estimate_items").delete().eq("estimate_id", i1EstId);
+      await serviceClient.from("estimates").delete().eq("id", i1EstId);
+    }
+    if (taggedPieceId && taggedOrigStatus) {
+      await serviceClient.from("dress_items").update({ status: taggedOrigStatus }).eq("id", taggedPieceId);
+    }
+    if (i6BillId) {
+      await serviceClient.from("supplier_payments").delete().eq("purchase_bill_id", i6BillId);
+      await serviceClient.from("purchase_bills").delete().eq("id", i6BillId);
+    }
+    if (i6SupId) {
+      await serviceClient.from("suppliers").delete().eq("id", i6SupId);
+    }
+    await serviceClient.from("cash_drawer_entries").delete().eq("shop_id", shop1.shopId).like("note", "Suite I3%");
+  }
+
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;
   console.log(`\n=== SUMMARY: ${passed} PASS / ${failed} FAIL (${results.length} total) ===`);

@@ -18,6 +18,7 @@ import {
   LogOut,
   ShieldAlert,
   FolderLock,
+  Truck,
 } from "lucide-react";
 import { can, canAccessRoute, getLandingRouteForRole } from "@/lib/permissions";
 import { hasPermission } from "@/lib/rbac/permissions";
@@ -39,6 +40,7 @@ const ADMIN_LINKS = [
   { href: "/admin/coupons", label: "Coupons", icon: ReceiptIndianRupee, perm: "manage_floor_staff" as const },
   { href: "/admin/qr-studio", label: "QR Sticker Studio", icon: QrCode, perm: "view_qr_pool" as const },
   { href: "/admin/finance", label: "Finance & GST", icon: FileText, perm: "view_invoices" as const },
+  { href: "/admin/purchases", label: "Purchases & Suppliers", icon: Truck, perm: "view_admin_overview" as const },
   { href: "/admin/staff", label: "Staff & Audit", icon: Users, perm: "manage_floor_staff" as const },
   { href: "/admin/staff?tab=audit-logs", label: "Audit Logs", icon: FileText, perm: "manage_floor_staff" as const },
   { href: "/admin/vault", label: "Vault", icon: FolderLock, perm: "manage_floor_staff" as const },

@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const { data: shop, error } = await admin
     .from("shops")
     .select(
-      "name, shop_code, phone, address, upi_id, billing_mode, gstin, shop_state_code, receipt_paper_width, receipt_footer, allow_partial_payments, partial_payment_min_pct, default_due_days, is_tax_inclusive, max_discount_pct, discount_pin_required"
+      "name, shop_code, phone, address, upi_id, billing_mode, gstin, shop_state_code, receipt_paper_width, receipt_footer, allow_partial_payments, partial_payment_min_pct, default_due_days, max_cash_out_without_pin, is_tax_inclusive, max_discount_pct, discount_pin_required"
     )
     .eq("id", access.shopId)
     .single();
@@ -35,6 +35,7 @@ export async function GET(req: Request) {
     allow_partial_payments: Boolean(shop.allow_partial_payments),
     partial_payment_min_pct: Number(shop.partial_payment_min_pct ?? 0),
     default_due_days: Number(shop.default_due_days ?? 7),
+    max_cash_out_without_pin: Number(shop.max_cash_out_without_pin ?? 1000),
     is_tax_inclusive: Boolean(shop.is_tax_inclusive ?? true),
     max_discount_pct: Number(shop.max_discount_pct ?? 0),
     discount_pin_required: Boolean(shop.discount_pin_required ?? false),

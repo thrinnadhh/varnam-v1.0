@@ -44,6 +44,7 @@ interface ShopSettingsDto {
   allow_partial_payments?: boolean;
   partial_payment_min_pct?: number;
   default_due_days?: number;
+  max_cash_out_without_pin?: number;
   whatsapp_template?: string | null;
   low_qr_threshold?: number;
   require_price_approval?: boolean;
@@ -136,7 +137,23 @@ function AdminSettingsInner() {
   const [allowPartialPayments, setAllowPartialPayments] = useState(false);
   const [partialPaymentMinPct, setPartialPaymentMinPct] = useState("0");
   const [defaultDueDays, setDefaultDueDays] = useState("7");
+  const [maxCashOutWithoutPin, setMaxCashOutWithoutPin] = useState("1000");
   const [whatsappTemplate, setWhatsappTemplate] = useState("");
+
+  // Quick Counter Services manager
+  const [services, setServices] = useState<Array<{
+    id: string;
+    name: string;
+    default_price: number;
+    hsn_code: string;
+    gst_rate: number;
+    is_active: boolean;
+  }>>([]);
+  const [newSvcName, setNewSvcName] = useState("");
+  const [newSvcPrice, setNewSvcPrice] = useState("");
+  const [newSvcHsn, setNewSvcHsn] = useState("998822");
+  const [newSvcGst, setNewSvcGst] = useState("5");
+  const [savingSvc, setSavingSvc] = useState(false);
 
   // QR & Inventory Rules
   const [lowQrThreshold, setLowQrThreshold] = useState("20");
@@ -182,6 +199,7 @@ function AdminSettingsInner() {
       setAllowPartialPayments(Boolean(s.allow_partial_payments ?? false));
       setPartialPaymentMinPct(String(s.partial_payment_min_pct ?? 0));
       setDefaultDueDays(String(s.default_due_days ?? 7));
+      setMaxCashOutWithoutPin(String(s.max_cash_out_without_pin ?? 1000));
       setWhatsappTemplate(s.whatsapp_template ?? "");
       setLowQrThreshold(String(s.low_qr_threshold ?? 20));
       setRequirePriceApproval(Boolean(s.require_price_approval ?? true));
@@ -196,9 +214,74 @@ function AdminSettingsInner() {
     }
   }, [user?.shopId]);
 
+  const loadServices = useCallback(async () => {
+    try {
+      const res = await fetch("/api/billing/services", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { services?: typeof services };
+        setServices(d.services ?? []);
+      }
+    } catch {
+      // non-fatal until backend route is live
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadServices();
+  }, [load, loadServices]);
+
+  async function addQuickService() {
+    const price = Number(newSvcPrice || 0);
+    if (!newSvcName.trim() || !Number.isFinite(price) || price < 0) return;
+    setSavingSvc(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/billing/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newSvcName.trim(),
+          default_price: price,
+          hsn_code: newSvcHsn.trim() || "998822",
+          gst_rate: Number(newSvcGst || 5),
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to add quick service").message);
+        return;
+      }
+      setNewSvcName("");
+      setNewSvcPrice("");
+      setMsg("Quick counter service added.");
+      await loadServices();
+    } catch {
+      setError("Network error while adding quick service");
+    } finally {
+      setSavingSvc(false);
+    }
+  }
+
+  async function toggleQuickService(svc: { id: string; is_active: boolean }) {
+    setError(null);
+    try {
+      const res = await fetch("/api/billing/services", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: svc.id, is_active: !svc.is_active }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(extractApiError(body, "Failed to update quick service").message);
+        return;
+      }
+      await loadServices();
+    } catch {
+      setError("Network error while updating quick service");
+    }
+  }
 
   async function handleLogoUpload(file: File | null) {
     if (!file) return;
@@ -283,6 +366,7 @@ function AdminSettingsInner() {
                 allow_partial_payments: allowPartialPayments,
                 partial_payment_min_pct: minPctNum,
                 default_due_days: dueDaysNum,
+                max_cash_out_without_pin: Math.max(0, Number(maxCashOutWithoutPin || 0)),
                 max_discount_pct: discountNum,
                 discount_pin_required: discountPinRequired,
                 require_price_approval: requirePriceApproval,
@@ -513,6 +597,24 @@ function AdminSettingsInner() {
                   />
                   <p className="mt-1 text-[10px] text-[var(--muted)]">Allowed range: 0% to 100%.</p>
                 </div>
+                <div>
+                  <label className="font-semibold">
+                    Max Cash-Out Without Owner PIN (₹)
+                    {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="50"
+                    disabled={!isOwner}
+                    value={maxCashOutWithoutPin}
+                    onChange={(e) => setMaxCashOutWithoutPin(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
+                  />
+                  <p className="mt-1 text-[10px] text-[var(--muted)]">
+                    Cash drawer withdrawals above this amount require Owner PIN.
+                  </p>
+                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -614,6 +716,83 @@ function AdminSettingsInner() {
                   placeholder="Hi {name}, thank you for your purchase ({txn_id}) of {total}. View receipt: {url}"
                   className="mt-1 w-full rounded-xl border border-[var(--card-border)] bg-white p-3 font-mono text-[11px]"
                 />
+              </div>
+
+              <div className="rounded-xl border border-[var(--card-border)] bg-[var(--bg-canvas)] p-4 space-y-3">
+                <div>
+                  <h3 className="text-xs font-bold text-[var(--primary-text)]">
+                    Quick Counter Services (Falls, Pico, Alteration)
+                  </h3>
+                  <p className="text-[11px] text-[var(--muted)]">
+                    One-tap service add-on chips shown at the counter billing desk.
+                  </p>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-5">
+                  <input
+                    type="text"
+                    value={newSvcName}
+                    onChange={(e) => setNewSvcName(e.target.value)}
+                    placeholder="Service name (e.g. Falls & Pico)"
+                    className="min-h-[38px] rounded-xl border border-[var(--card-border)] bg-white px-3 sm:col-span-2"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={newSvcPrice}
+                    onChange={(e) => setNewSvcPrice(e.target.value)}
+                    placeholder="₹ Price"
+                    className="min-h-[38px] rounded-xl border border-[var(--card-border)] bg-white px-3"
+                  />
+                  <input
+                    type="text"
+                    value={newSvcHsn}
+                    onChange={(e) => setNewSvcHsn(e.target.value)}
+                    placeholder="HSN (998822)"
+                    className="min-h-[38px] rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingSvc || !newSvcName.trim()}
+                    onClick={() => void addQuickService()}
+                    className="min-h-[38px] rounded-xl bg-[var(--bg-sidebar,#0B1B3D)] px-3 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {savingSvc ? "Adding..." : "+ Add"}
+                  </button>
+                </div>
+
+                {services.length === 0 ? (
+                  <p className="text-[11px] text-[var(--muted)]">No quick counter services configured yet.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {services.map((svc) => (
+                      <div
+                        key={svc.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--card-border)] bg-white px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <span className={`font-semibold ${svc.is_active ? "text-[var(--primary-text)]" : "text-[var(--muted)] line-through"}`}>
+                            {svc.name}
+                          </span>
+                          <span className="ml-2 font-mono text-[10px] text-[var(--muted)]">
+                            ₹{svc.default_price} · HSN {svc.hsn_code} · GST {svc.gst_rate}%
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void toggleQuickService(svc)}
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            svc.is_active
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-neutral-200 text-neutral-700"
+                          }`}
+                        >
+                          {svc.is_active ? "Active" : "Paused"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

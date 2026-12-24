@@ -77,6 +77,7 @@ const patchSettingsSchema = z.object({
   require_salesperson_on_bill: z.boolean().optional(),
   default_qr_layout: z.enum(["50-up", "65-up", "96-up"]).optional(),
   // Notifications & Security
+  max_cash_out_without_pin: z.number().min(0).max(1_000_000).optional(),
   auto_lock_minutes: z
     .number()
     .int()
@@ -105,7 +106,7 @@ const patchSettingsSchema = z.object({
 });
 
 const SELECT_COLS =
-  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, shop_state_code, receipt_paper_width, allow_partial_payments, partial_payment_min_pct, default_due_days, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
+  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, shop_state_code, receipt_paper_width, allow_partial_payments, partial_payment_min_pct, default_due_days, max_cash_out_without_pin, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
 
 export async function GET(req: Request) {
   const shopId = new URL(req.url).searchParams.get("shop_id") || "";
@@ -178,7 +179,8 @@ export async function PATCH(req: Request) {
       d.billing_mode !== undefined ||
       d.allow_partial_payments !== undefined ||
       d.partial_payment_min_pct !== undefined ||
-      d.default_due_days !== undefined;
+      d.default_due_days !== undefined ||
+      d.max_cash_out_without_pin !== undefined;
     if (touchesOwnerOnly && guard.access.role !== "owner") {
       return NextResponse.json(
         {
@@ -204,6 +206,7 @@ export async function PATCH(req: Request) {
     if (d.allow_partial_payments !== undefined) updates.allow_partial_payments = d.allow_partial_payments;
     if (d.partial_payment_min_pct !== undefined) updates.partial_payment_min_pct = d.partial_payment_min_pct;
     if (d.default_due_days !== undefined) updates.default_due_days = d.default_due_days;
+    if (d.max_cash_out_without_pin !== undefined) updates.max_cash_out_without_pin = d.max_cash_out_without_pin;
     if (d.receipt_paper_width !== undefined) updates.receipt_paper_width = d.receipt_paper_width;
     if (d.shop_state_code !== undefined) updates.shop_state_code = d.shop_state_code || null;
     if (d.show_public_prices !== undefined) updates.show_public_prices = d.show_public_prices;

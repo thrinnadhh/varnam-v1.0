@@ -15,6 +15,7 @@ import {
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { extractApiError } from "@/lib/api/client";
 import { SubscriptionUsageCard } from "@/components/admin/SubscriptionUsageCard";
+import { LowStockPanel } from "@/components/admin/LowStockPanel";
 import { formatInr } from "@/lib/billing-math";
 
 interface OverviewResponse {
@@ -398,6 +399,8 @@ function AdminOverviewInner() {
               </div>
             </div>
           </div>
+
+          <LowStockPanel compact />
         </>
       )}
     </div>

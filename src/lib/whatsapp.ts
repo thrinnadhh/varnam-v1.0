@@ -8,7 +8,11 @@ export interface WhatsAppBillParams {
   balanceDue?: number;
   dueAtIst?: string | null;
   receiptUrl: string;
-  mode?: "receipt" | "reminder";
+  mode?: "receipt" | "reminder" | "estimate" | "alteration_ready";
+  estimateNumber?: string | null;
+  itemCount?: number | null;
+  pickupAtIst?: string | null;
+  alterationNote?: string | null;
 }
 
 /**
@@ -37,7 +41,23 @@ export function buildWhatsAppBillUrl(params: WhatsAppBillParams): string {
     params.amountPaid !== undefined ? Number(params.amountPaid) : Math.max(0, grandTotal - balanceDue);
 
   const lines: string[] = [];
-  if (params.mode === "reminder" && balanceDue > 0) {
+  if (params.mode === "estimate") {
+    const refNo = params.estimateNumber || params.invoiceNumber;
+    lines.push(`Hello from *${params.shopName}*!`);
+    lines.push(`Here is your estimate slip *${refNo}* (not a tax invoice).`);
+    if (params.itemCount) lines.push(`Items: ${params.itemCount}`);
+    lines.push(`Estimated Total: *${formatInr(grandTotal)}*`);
+    if (params.pickupAtIst) lines.push(`Hold / Pickup by: ${params.pickupAtIst}`);
+    if (params.alterationNote) lines.push(`Note: ${params.alterationNote}`);
+  } else if (params.mode === "alteration_ready") {
+    const refNo = params.estimateNumber || params.invoiceNumber;
+    lines.push(`Hello from *${params.shopName}*!`);
+    lines.push(`Your alteration order *${refNo}* is ready for pickup!`);
+    if (params.itemCount) lines.push(`Items: ${params.itemCount}`);
+    if (params.pickupAtIst) lines.push(`Pickup window: ${params.pickupAtIst}`);
+    if (params.alterationNote) lines.push(`Details: ${params.alterationNote}`);
+    if (grandTotal > 0) lines.push(`Estimate Total: ${formatInr(grandTotal)}`);
+  } else if (params.mode === "reminder" && balanceDue > 0) {
     lines.push(`Hello from *${params.shopName}*!`);
     lines.push(`Friendly reminder for your pending balance on invoice *${params.invoiceNumber}*.`);
     if (params.billedAtIst) lines.push(`Billed: ${params.billedAtIst}`);

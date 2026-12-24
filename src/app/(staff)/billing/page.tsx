@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import {
   QrCode,
   Plus,
@@ -20,6 +19,9 @@ import {
   Clock,
   Copy,
   Check,
+  Wallet,
+  Scissors,
+  X,
 } from "lucide-react";
 import { formatInr, round2 } from "@/lib/billing-math";
 import { extractApiError } from "@/lib/api/client";
@@ -29,14 +31,21 @@ import { CashflowPanel } from "@/components/billing/CashflowPanel";
 import { ReturnsBillsPanel } from "@/components/billing/ReturnsBillsPanel";
 import { PostBillUnclipModal } from "@/components/billing/PostBillUnclipModal";
 import { PendingDuesPanel } from "@/components/billing/PendingDuesPanel";
+import { EstimatesPanel } from "@/components/billing/EstimatesPanel";
+import { CashDrawerPanel } from "@/components/billing/CashDrawerPanel";
 import { UpiQrModal } from "@/components/billing/UpiQrModal";
 import {
   ThermalReceiptSlip,
   type ThermalReceiptData,
 } from "@/components/billing/ThermalReceiptSlip";
+import {
+  ThermalEstimateSlip,
+  type EstimateSlipData,
+} from "@/components/billing/ThermalEstimateSlip";
 import { HeldCartsDrawer, type HeldCart } from "@/components/billing/HeldCartsDrawer";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { useStaffSession } from "@/hooks/useStaffSession";
+import { useCounterKeyboard } from "@/hooks/useCounterKeyboard";
 
 interface CartLine {
   id: string;
@@ -58,8 +67,17 @@ interface PendingTag {
   short_token: string;
 }
 
-type CounterTab = "desk" | "dues" | "cashflow" | "returns" | "unclips";
+type CounterTab = "desk" | "dues" | "estimates" | "drawer" | "cashflow" | "returns" | "unclips";
 type PayMode = "upi" | "cash" | "upi_cash";
+
+interface ServiceItemDto {
+  id: string;
+  name: string;
+  default_price: number;
+  hsn_code: string;
+  gst_rate: number;
+  is_active: boolean;
+}
 
 interface BillingShopConfig {
   shop_name?: string;
@@ -75,6 +93,7 @@ interface BillingShopConfig {
   allow_partial_payments?: boolean;
   partial_payment_min_pct?: number;
   default_due_days?: number;
+  max_cash_out_without_pin?: number;
 }
 
 function defaultDueDatetimeIst(daysAhead: number): string {
@@ -117,8 +136,22 @@ function BillingPageContent() {
   const [pendingUnclips, setPendingUnclips] = useState<PendingTag[]>([]);
   const [duesCount, setDuesCount] = useState(0);
   const [overdueCount, setOverdueCount] = useState(0);
+  const [openEstimatesCount, setOpenEstimatesCount] = useState(0);
+  const [cashInDrawer, setCashInDrawer] = useState(0);
+  const [quickServices, setQuickServices] = useState<ServiceItemDto[]>([]);
   const [billingConfig, setBillingConfig] = useState<BillingShopConfig>({});
   const [showUpiQr, setShowUpiQr] = useState(false);
+
+  // Estimate / Alteration modal
+  const [showEstimateModal, setShowEstimateModal] = useState(false);
+  const [estType, setEstType] = useState<"estimate" | "alteration">("estimate");
+  const [estPickupAt, setEstPickupAt] = useState("");
+  const [estNotes, setEstNotes] = useState("");
+  const [estBusy, setEstBusy] = useState(false);
+  const [estErr, setEstErr] = useState<string | null>(null);
+  const [createdEstSlip, setCreatedEstSlip] = useState<EstimateSlipData | null>(null);
+  const lastSlipRef = useRef<ThermalReceiptData | null>(null);
+  const [reprintSlip, setReprintSlip] = useState<ThermalReceiptData | null>(null);
 
   // Cart & Scan
   const [scanInput, setScanInput] = useState("");
@@ -307,6 +340,39 @@ function BillingPageContent() {
         }
       })
       .catch(() => {});
+    fetch("/api/billing/estimates", { cache: "no-store" })
+      .then(async (r) =>
+        r.ok
+          ? ((await r.json()) as { estimates?: Array<{ status: string }> })
+          : null
+      )
+      .then((d) => {
+        if (d?.estimates) {
+          setOpenEstimatesCount(d.estimates.filter((e) => e.status === "open").length);
+        }
+      })
+      .catch(() => {});
+    fetch("/api/billing/services", { cache: "no-store" })
+      .then(async (r) =>
+        r.ok ? ((await r.json()) as { services?: ServiceItemDto[] }) : null
+      )
+      .then((d) => {
+        if (d?.services) {
+          setQuickServices(d.services.filter((s) => s.is_active !== false));
+        }
+      })
+      .catch(() => {});
+    const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    fetch(`/api/billing/drawer?date=${todayStr}`, { cache: "no-store" })
+      .then(async (r) =>
+        r.ok ? ((await r.json()) as { summary?: { expectedCashInHand?: number } }) : null
+      )
+      .then((d) => {
+        if (d?.summary?.expectedCashInHand !== undefined) {
+          setCashInDrawer(Number(d.summary.expectedCashInHand));
+        }
+      })
+      .catch(() => {});
   }, [loadCounterPulse]);
 
   // Autofill returning customer when 10 digits typed
@@ -357,9 +423,8 @@ function BillingPageContent() {
     };
   }, [customerPhone, isWalkIn]);
 
-  async function addScannedTag(e: React.FormEvent) {
-    e.preventDefault();
-    const raw = scanInput.trim();
+  const lookupAndAddTag = useCallback(async (rawInput: string) => {
+    const raw = rawInput.trim();
     if (!raw) return;
     setError(null);
     setSoldJump(null);
@@ -391,26 +456,28 @@ function BillingPageContent() {
         return;
       }
       const item = d.item;
-      if (cart.some((c) => c.dress_item_id === item.id)) {
-        setError(`Tag ${item.display_code} is already in the cart.`);
-        return;
-      }
-      setCart((prev) => [
-        ...prev,
-        {
-          id: item.id,
-          dress_item_id: item.id,
-          tag_code: item.display_code,
-          description: `${item.group_name} · ${item.variant_name}`,
-          material: item.material,
-          size_code: item.size,
-          thumbnail_url: item.thumbnail_url,
-          qty: 1,
-          unit_price: item.retail_price,
-          tax_rate: item.tax_rate,
-          approval_status: item.approval_status ?? "approved",
-        },
-      ]);
+      setCart((prev) => {
+        if (prev.some((c) => c.dress_item_id === item.id)) {
+          setError(`Tag ${item.display_code} is already in the cart.`);
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            id: item.id,
+            dress_item_id: item.id,
+            tag_code: item.display_code,
+            description: `${item.group_name} · ${item.variant_name}`,
+            material: item.material,
+            size_code: item.size,
+            thumbnail_url: item.thumbnail_url,
+            qty: 1,
+            unit_price: item.retail_price,
+            tax_rate: item.tax_rate,
+            approval_status: item.approval_status ?? "approved",
+          },
+        ];
+      });
       setScanInput("");
       scanInputRef.current?.focus();
     } catch (err) {
@@ -418,6 +485,30 @@ function BillingPageContent() {
     } finally {
       setBusy(false);
     }
+  }, []);
+
+  async function addScannedTag(e: React.FormEvent) {
+    e.preventDefault();
+    await lookupAndAddTag(scanInput);
+  }
+
+  function addQuickService(svc: ServiceItemDto) {
+    setCart((prev) => [
+      ...prev,
+      {
+        id: `svc-${svc.id}-${Date.now()}`,
+        dress_item_id: null,
+        tag_code: null,
+        description: svc.name,
+        material: `Service · HSN ${svc.hsn_code}`,
+        size_code: null,
+        thumbnail_url: null,
+        qty: 1,
+        unit_price: Number(svc.default_price),
+        tax_rate: Number(svc.gst_rate ?? 5),
+      },
+    ]);
+    pushToast(`Added ${svc.name} (${formatInr(svc.default_price)})`);
   }
 
   function addCustomAddon() {
@@ -665,6 +756,8 @@ function BillingPageContent() {
         receiptUrl: json.receipt_url || null,
       };
 
+      lastSlipRef.current = slip;
+
       setCompletedBill({
         transaction_id: json.transaction_id || "",
         invoice_number: json.invoice_number || "",
@@ -717,6 +810,128 @@ function BillingPageContent() {
     }
   }
 
+  const handleEstimatesCountChange = useCallback((count: number) => {
+    setOpenEstimatesCount(count);
+  }, []);
+
+  const handleCashInHandChange = useCallback((amt: number) => {
+    setCashInDrawer(amt);
+  }, []);
+
+  async function handleSaveEstimate(e: React.FormEvent) {
+    e.preventDefault();
+    if (cart.length === 0) return;
+    setEstErr(null);
+    setEstBusy(true);
+    try {
+      const res = await fetch("/api/billing/estimates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          estimate_type: estType,
+          customer_name: isWalkIn ? null : customerName.trim() || null,
+          customer_phone: isWalkIn ? null : customerPhone.trim() || null,
+          pickup_at: estPickupAt ? new Date(`${estPickupAt}:00+05:30`).toISOString() : null,
+          notes: estNotes.trim() || null,
+          discount_amount: discountAmount,
+          items: cart.map((l) => ({
+            piece_id: l.dress_item_id,
+            item_name: l.description,
+            size: l.size_code,
+            qty: l.qty,
+            unit_price: l.unit_price,
+            tax_rate: l.tax_rate,
+          })),
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: unknown;
+        estimate?: {
+          estimate_number: string;
+          estimate_type: "estimate" | "alteration";
+          created_at: string;
+          pickup_at?: string | null;
+          grand_total?: number;
+          subtotal?: number;
+          discount_amount?: number;
+          tax_amount?: number;
+        };
+      } | null;
+      if (!res.ok || !json?.estimate) {
+        throw new Error(extractApiError(json, "Failed to save estimate").message);
+      }
+      const est = json.estimate;
+      setCreatedEstSlip({
+        shopName: billingConfig.shop_name || user?.shopCode || "Boutique",
+        shopAddress: billingConfig.shop_address ?? null,
+        shopPhone: billingConfig.shop_phone ?? null,
+        estimateNumber: est.estimate_number,
+        estimateType: est.estimate_type,
+        createdAt: est.created_at || new Date().toISOString(),
+        pickupAt: est.pickup_at ?? (estPickupAt ? new Date(`${estPickupAt}:00+05:30`).toISOString() : null),
+        customerName: isWalkIn ? null : customerName.trim() || null,
+        customerPhone: isWalkIn ? null : customerPhone.trim() || null,
+        notes: estNotes.trim() || null,
+        items: cart.map((l) => ({
+          item_name: l.description,
+          size: l.size_code,
+          qty: l.qty,
+          unit_price: l.unit_price,
+          line_total: round2(l.unit_price * l.qty),
+        })),
+        subtotal: Number(est.subtotal ?? subtotal),
+        discountAmount: Number(est.discount_amount ?? discountAmount),
+        taxAmount: Number(est.tax_amount ?? 0),
+        grandTotal: Number(est.grand_total ?? grandTotal),
+        createdByName: user?.name || null,
+      });
+      setShowEstimateModal(false);
+      setEstNotes("");
+      setEstPickupAt("");
+      setCart([]);
+      setOpenEstimatesCount((c) => c + 1);
+      pushToast(`Saved ${est.estimate_number}!`);
+    } catch (err) {
+      setEstErr(err instanceof Error ? err.message : "Failed to save estimate");
+    } finally {
+      setEstBusy(false);
+    }
+  }
+
+  useCounterKeyboard({
+    onScan: (token) => {
+      if (tab !== "desk") setTab("desk");
+      void lookupAndAddTag(token);
+    },
+    onCheckout: () => {
+      if (tab === "desk" && !checkoutDisabled) void handleCheckout();
+    },
+    onHoldBill: () => {
+      if (cart.length === 0) return;
+      const btn = document.querySelector<HTMLButtonElement>('[data-hold-cart-trigger="true"]');
+      btn?.click();
+    },
+    onOpenCashDrawer: () => setTab("drawer"),
+    onReprintLastSlip: () => {
+      if (lastSlipRef.current) setReprintSlip(lastSlipRef.current);
+      else pushToast("No bill printed yet in this session.");
+    },
+    onSaveEstimate: () => {
+      if (cart.length > 0) {
+        setEstErr(null);
+        setShowEstimateModal(true);
+      }
+    },
+    onEscape: () => {
+      setShowUpiQr(false);
+      setShowEstimateModal(false);
+      setShowReceiptSlip(false);
+      setReprintSlip(null);
+      setCreatedEstSlip(null);
+      setShowUnclipModal(false);
+    },
+  });
+
   async function handleUnclipSingle(tagId: string, tagCode: string) {
     try {
       const res = await fetch("/api/qr/unclip", {
@@ -751,6 +966,13 @@ function BillingPageContent() {
           <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-950">
             Today UPI: {formatInr(todayUpi)}
           </span>
+          <button
+            type="button"
+            onClick={() => setTab("drawer")}
+            className="inline-flex items-center gap-1 rounded-full border border-[#1C1917] bg-[#1C1917] px-3 py-1 font-semibold text-amber-300"
+          >
+            <Wallet className="h-3 w-3" /> Cash in Drawer: {formatInr(cashInDrawer)}
+          </button>
           <button
             type="button"
             onClick={() => setTab("unclips")}
@@ -829,6 +1051,8 @@ function BillingPageContent() {
           [
             ["desk", "Billing Desk", ReceiptIndianRupee],
             ["dues", `Pending Dues${duesCount > 0 ? ` (${duesCount})` : ""}`, Clock],
+            ["estimates", `Estimates & Alt.${openEstimatesCount > 0 ? ` (${openEstimatesCount})` : ""}`, Scissors],
+            ["drawer", "Cash Drawer", Wallet],
             ["cashflow", "Cash Flow", BarChart3],
             ["returns", "Returns & Bills", RotateCcw],
             ["unclips", `Pending Unclips (${pendingUnclips.length})`, Tag],
@@ -857,6 +1081,20 @@ function BillingPageContent() {
         <PendingDuesPanel
           shopConfig={billingConfig}
           onCountChange={handleDuesCountChange}
+        />
+      )}
+
+      {tab === "estimates" && (
+        <EstimatesPanel
+          shopConfig={billingConfig}
+          onCountChange={handleEstimatesCountChange}
+        />
+      )}
+
+      {tab === "drawer" && (
+        <CashDrawerPanel
+          maxCashOutWithoutPin={Number(billingConfig.max_cash_out_without_pin ?? 1000)}
+          onCashInHandChange={handleCashInHandChange}
         />
       )}
 
@@ -932,30 +1170,49 @@ function BillingPageContent() {
               </button>
             </form>
 
-            {/* Non-QR Add-on */}
-            <div className="flex gap-2 rounded-2xl border border-[#E6DDD0] bg-white p-3">
-              <input
-                type="text"
-                value={addonDesc}
-                onChange={(e) => setAddonDesc(e.target.value)}
-                placeholder="Service add-on (Falls / Pico / Alteration)"
-                className="min-h-[40px] flex-1 rounded-xl border border-[#E6DDD0] px-3 text-xs"
-              />
-              <input
-                type="number"
-                min="1"
-                value={addonPrice}
-                onChange={(e) => setAddonPrice(e.target.value)}
-                placeholder="₹"
-                className="min-h-[40px] w-24 rounded-xl border border-[#E6DDD0] px-3 text-xs"
-              />
-              <button
-                type="button"
-                onClick={addCustomAddon}
-                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
+            {/* Non-QR Add-on & Quick Services */}
+            <div className="space-y-2 rounded-2xl border border-[#E6DDD0] bg-white p-3">
+              {quickServices.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-[#78716C] mr-1">
+                    Quick Add:
+                  </span>
+                  {quickServices.map((svc) => (
+                    <button
+                      key={svc.id}
+                      type="button"
+                      onClick={() => addQuickService(svc)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#E6DDD0] bg-[#FAF7F2] px-2.5 py-1 text-[11px] font-semibold text-[#1C1917] hover:border-[#B45309] hover:bg-amber-50"
+                    >
+                      + {svc.name} · {formatInr(svc.default_price)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={addonDesc}
+                  onChange={(e) => setAddonDesc(e.target.value)}
+                  placeholder="Service add-on (Falls / Pico / Alteration)"
+                  className="min-h-[40px] flex-1 rounded-xl border border-[#E6DDD0] px-3 text-xs"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  value={addonPrice}
+                  onChange={(e) => setAddonPrice(e.target.value)}
+                  placeholder="₹"
+                  className="min-h-[40px] w-24 rounded-xl border border-[#E6DDD0] px-3 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomAddon}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] px-3"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {/* Cart Items */}
@@ -1453,6 +1710,19 @@ function BillingPageContent() {
                   ? `Record Advance · ${formatInr(partialTotalPaid)} (${formatInr(partialBalanceDue)} Due)`
                   : `Complete Bill · ${formatInr(grandTotal)}`}
               </button>
+
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => {
+                  setEstErr(null);
+                  setShowEstimateModal(true);
+                }}
+                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] text-xs font-bold text-[#1C1917] hover:bg-neutral-100 disabled:opacity-45"
+              >
+                <Scissors className="h-3.5 w-3.5 text-[#B45309]" />
+                Save as Estimate / Alteration (F9)
+              </button>
             </div>
           </div>
         </div>
@@ -1616,6 +1886,120 @@ function BillingPageContent() {
           }}
         />
       )}
+
+      {/* Save as Estimate / Alteration Modal */}
+      {showEstimateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEstimate}
+            className="w-full max-w-md space-y-3.5 rounded-3xl border border-[#E6DDD0] bg-white p-5 text-xs shadow-2xl"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-[#1C1917]">
+                  Save as Estimate / Alteration
+                </h3>
+                <p className="text-[11px] text-[#78716C]">
+                  Holds items without marking stock sold or issuing a tax invoice.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEstimateModal(false)}
+                className="rounded-lg p-1 text-[#78716C] hover:bg-[#FAF7F2]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {estErr && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+                {estErr}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["estimate", "Estimate Slip"],
+                  ["alteration", "Alteration Hold"],
+                ] as const
+              ).map(([t, label]) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setEstType(t)}
+                  className={`min-h-[40px] rounded-xl border font-bold ${
+                    estType === t
+                      ? "border-[#1C1917] bg-[#1C1917] text-white"
+                      : "border-[#E6DDD0] bg-[#FAF7F2] text-[#1C1917]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="font-semibold">Pickup Date &amp; Time (IST, optional)</label>
+              <input
+                type="datetime-local"
+                value={estPickupAt}
+                onChange={(e) => setEstPickupAt(e.target.value)}
+                className="mt-1 min-h-[40px] w-full rounded-xl border border-[#E6DDD0] px-3 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="font-semibold">Notes / Alteration Instructions</label>
+              <textarea
+                rows={2}
+                value={estNotes}
+                onChange={(e) => setEstNotes(e.target.value)}
+                placeholder="e.g. Shorten blouse sleeves by 1 inch, add falls"
+                className="mt-1 w-full rounded-xl border border-[#E6DDD0] p-2.5"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={estBusy}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#B45309] font-bold text-white disabled:opacity-50"
+            >
+              {estBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Save {estType === "alteration" ? "Alteration Slip" : "Estimate"} · {formatInr(grandTotal)}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {createdEstSlip && (
+        <ThermalEstimateSlip
+          asModal
+          data={createdEstSlip}
+          paperWidth={billingConfig.receipt_paper_width === "58mm" ? "58mm" : "80mm"}
+          onClose={() => setCreatedEstSlip(null)}
+        />
+      )}
+
+      {reprintSlip && (
+        <ThermalReceiptSlip
+          asModal
+          data={reprintSlip}
+          paperWidth={billingConfig.receipt_paper_width || "80mm"}
+          onClose={() => setReprintSlip(null)}
+        />
+      )}
+
+      {/* Discreet Desktop Shortcut Bar */}
+      <div className="hidden md:flex flex-wrap items-center justify-center gap-4 rounded-xl border border-[#E6DDD0] bg-white/80 px-4 py-2 text-[10px] font-semibold text-[#78716C]">
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">F2</kbd> Checkout</span>
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">F4</kbd> Hold Bill</span>
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">F6</kbd> Cash Drawer</span>
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">F8</kbd> Reprint Last Slip</span>
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">F9</kbd> Save Estimate</span>
+        <span><kbd className="rounded border border-[#E6DDD0] bg-[#FAF7F2] px-1.5 py-0.5 font-mono text-[#1C1917]">Esc</kbd> Close Modal</span>
+      </div>
     </div>
   );
 }

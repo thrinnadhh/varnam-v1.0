@@ -21,6 +21,8 @@ import { computeCheckoutTotals, round2 } from "../src/lib/billing-math";
 import { suggestApparelGstRate } from "../src/lib/gst-hsn";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
+import { computeCashInHand } from "../src/lib/billing/drawer-math";
+import { parseScannedQrToken } from "../src/lib/billing/scan-parser";
 
 async function main() {
   console.log("Running Varnam Boutique QR verification suite...\n");
@@ -246,6 +248,52 @@ async function main() {
   assert.equal(upiParams.get("cu"), "INR");
   assert.equal(upiParams.get("tn"), "INV-0042");
   console.log("✓ NPCI UPI deep link URI assertions passed");
+
+  // 9. Phase 2: Cash drawer expectedCashInHand calculation
+  const drawer = computeCashInHand({
+    openingFloat: 2000,
+    cashCollected: 8500,
+    cashIn: 500,
+    cashRefunds: 1000,
+    cashOut: 450,
+    ownerDrops: 5000,
+  });
+  assert.equal(drawer.expectedCashInHand, 4550, `Expected 4550, got ${drawer.expectedCashInHand}`);
+  console.log("✓ Cash drawer computeCashInHand assertions passed");
+
+  // 10. Phase 2: HID scanner QR token parser
+  assert.equal(parseScannedQrToken("https://vastramqr.in/q/A4K9"), "A4K9");
+  assert.equal(parseScannedQrToken("/q/A4K9?ref=1"), "A4K9");
+  assert.equal(parseScannedQrToken("A4K9"), "A4K9");
+  assert.equal(parseScannedQrToken(""), null);
+  assert.equal(parseScannedQrToken("   "), null);
+  assert.equal(parseScannedQrToken("not a valid qr payload!!!"), null);
+  console.log("✓ HID scanner parseScannedQrToken assertions passed");
+
+  // 11. Phase 2: WhatsApp estimate & alteration_ready modes
+  const estWa = buildWhatsAppBillUrl({
+    phone: "9876543210",
+    shopName: "Silk Atelier",
+    invoiceNumber: "EST-QA01-00001",
+    grandTotal: 3200,
+    pickupAtIst: "26 Dec 2026, 05:00 PM",
+    receiptUrl: "https://vrn.app/billing",
+    mode: "estimate",
+  });
+  const altWa = buildWhatsAppBillUrl({
+    phone: "9876543210",
+    shopName: "Silk Atelier",
+    invoiceNumber: "EST-QA01-00002",
+    grandTotal: 3200,
+    pickupAtIst: "27 Dec 2026, 04:00 PM",
+    receiptUrl: "https://vrn.app/billing",
+    mode: "alteration_ready",
+  });
+  const estDecoded = decodeURIComponent(estWa.split("?text=")[1]);
+  const altDecoded = decodeURIComponent(altWa.split("?text=")[1]);
+  assert.ok(estDecoded.includes("EST-QA01-00001") && estDecoded.includes("3,200.00"), "Estimate WA missing details");
+  assert.ok(altDecoded.includes("EST-QA01-00002") && altDecoded.includes("27 Dec 2026, 04:00 PM"), "Alteration ready WA missing pickup");
+  console.log("✓ WhatsApp estimate & alteration_ready mode assertions passed");
 
   console.log("\nAll automated verification checks passed!");
 }
