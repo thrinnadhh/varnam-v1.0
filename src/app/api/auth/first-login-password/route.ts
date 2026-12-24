@@ -88,12 +88,12 @@ export async function POST(req: Request) {
     );
   }
 
-  const existingMeta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+  const existingAppMeta = (auth.user.app_metadata ?? {}) as Record<string, unknown>;
 
   const { error: updateAuthErr } = await admin.auth.admin.updateUserById(auth.user.id, {
     password: parsed.data.new_password,
-    user_metadata: {
-      ...existingMeta,
+    app_metadata: {
+      ...existingAppMeta,
       must_change_password: false,
     },
   });

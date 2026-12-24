@@ -36,7 +36,7 @@ export async function PATCH(
     .eq("shop_id", access.shopId)
     .maybeSingle();
 
-  const { error } = await access.supabase
+  const { error } = await admin
     .from("dress_items")
     .update({ shelf_note: shelfNote })
     .eq("id", itemId)

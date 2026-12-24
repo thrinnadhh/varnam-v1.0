@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Store,
   Package,
+  TicketPercent,
   MessageSquarePlus,
   Bell,
   Activity,
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { href: "/super-admin", label: "Overview", icon: LayoutDashboard },
   { href: "/super-admin/tenants", label: "Boutiques", icon: Store },
   { href: "/super-admin/plans", label: "Packages & Quotas", icon: Package },
+  { href: "/super-admin/coupons", label: "Coupons", icon: TicketPercent },
   { href: "/super-admin/feedback", label: "Feedback & Support", icon: MessageSquarePlus },
   { href: "/super-admin/notices", label: "Notices & Reminders", icon: Bell },
   { href: "/super-admin/health", label: "R2 & Health", icon: Activity },
@@ -97,12 +99,20 @@ export function SuperAdminShell({ children }: { children: React.ReactNode }) {
                 Isolated · platform_admins
               </span>
             </div>
-            <Link
-              href="/login"
-              className="text-xs font-semibold text-[#78716C] hover:text-[#0B1B3D]"
-            >
-              Switch Account
-            </Link>
+            <div className="flex items-center gap-3">
+              <Link
+                href="/admin"
+                className="text-xs font-semibold text-[#0B1B3D] hover:underline"
+              >
+                My Shop Console
+              </Link>
+              <Link
+                href="/login"
+                className="text-xs font-semibold text-[#78716C] hover:text-[#0B1B3D]"
+              >
+                Switch Account
+              </Link>
+            </div>
           </div>
           <nav className="flex gap-1 overflow-x-auto px-3 pb-2 lg:hidden">
             {NAV_ITEMS.map((item) => {

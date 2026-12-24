@@ -67,7 +67,7 @@ export async function POST(
     target.user_id as string,
     {
       password: parsed.data.temp_password,
-      user_metadata: { must_change_password: true },
+      app_metadata: { must_change_password: true },
     }
   );
   if (authErr) {

@@ -5,9 +5,14 @@ import { KeyRound, Copy, Check, RefreshCw, X, Loader2 } from "lucide-react";
 
 function generateTempPassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const maxValid = Math.floor(256 / chars.length) * chars.length;
+  const buf = new Uint8Array(1);
   let out = "Vrn@";
-  for (let i = 0; i < 6; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+  while (out.length < 10) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < maxValid) {
+      out += chars[buf[0] % chars.length];
+    }
   }
   return out;
 }

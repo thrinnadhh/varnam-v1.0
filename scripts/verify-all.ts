@@ -17,6 +17,7 @@ import {
   generateStickerSheetPdf,
 } from "../src/lib/pdf-stickers";
 import { toPublicVariantCard } from "../src/lib/public-queries";
+import { computeCheckoutTotals, round2 } from "../src/lib/billing-math";
 
 async function main() {
   console.log("Running Varnam Boutique QR verification suite...\n");
@@ -153,6 +154,49 @@ async function main() {
   }
 
   fs.rmSync(outDir, { recursive: true, force: true });
+
+  // 5. Tax-inclusive billing math (taxable_value = afterBillDisc - tax_amount, zero drift)
+  const incTotals = computeCheckoutTotals({
+    items: [
+      { description: "Silk Kurta", qty: 1, unit_price: 1120, discount_amount: 0, tax_rate: 12 },
+      { description: "Cotton Dupatta", qty: 2, unit_price: 499, discount_amount: 50, tax_rate: 5 },
+      { description: "Zari Stole", qty: 1, unit_price: 1000, discount_amount: 0, tax_rate: 18 },
+    ],
+    billDiscountAmount: 100,
+    billingMode: "tax_invoice",
+    isTaxInclusive: true,
+  });
+  for (const line of incTotals.lines) {
+    const afterBillDisc = round2(line.gross - line.total_discount);
+    assert.equal(
+      line.taxable_value,
+      round2(afterBillDisc - line.tax_amount),
+      `Tax-inclusive taxable_value mismatch for ${line.description}`
+    );
+    assert.equal(
+      round2(line.taxable_value + line.tax_amount),
+      round2(afterBillDisc),
+      `Tax-inclusive rounding drift for ${line.description}`
+    );
+    assert.equal(
+      line.line_total,
+      round2(afterBillDisc),
+      `Tax-inclusive line_total mismatch for ${line.description}`
+    );
+  }
+  const excTotals = computeCheckoutTotals({
+    items: [
+      { description: "Silk Kurta", qty: 1, unit_price: 1000, discount_amount: 100, tax_rate: 12 },
+    ],
+    billDiscountAmount: 0,
+    billingMode: "tax_invoice",
+    isTaxInclusive: false,
+  });
+  assert.equal(excTotals.lines[0].taxable_value, 900);
+  assert.equal(excTotals.lines[0].tax_amount, 108);
+  assert.equal(excTotals.lines[0].line_total, 1008);
+  console.log("✓ Tax-inclusive & tax-exclusive billing math assertions passed");
+
   console.log("\nAll automated verification checks passed!");
 }
 

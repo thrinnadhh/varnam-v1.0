@@ -16,7 +16,9 @@ import { hashPin } from "../src/lib/pin-hash";
 if (fs.existsSync(".env.local")) {
   for (const line of fs.readFileSync(".env.local", "utf8").split(/\r?\n/)) {
     const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
+    if (m && !process.env[m[1]]) {
+      process.env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
+    }
   }
 }
 
@@ -70,11 +72,17 @@ async function main() {
     console.log(`Created shop ${shopCode} (${shopId})`);
   }
 
-  // 2. Bind owner if OWNER_EMAIL provided
+  // 2. Bind owner if OWNER_EMAIL provided (paginate across all auth users)
   if (ownerEmail) {
-    const { data: listData, error: listErr } = await admin.auth.admin.listUsers();
-    if (listErr) throw listErr;
-    const ownerUser = listData.users.find((u) => u.email?.toLowerCase() === ownerEmail.toLowerCase());
+    const perPage = 200;
+    let ownerUser: { id: string; email?: string } | undefined;
+    for (let page = 1; ; page++) {
+      const { data: listData, error: listErr } = await admin.auth.admin.listUsers({ page, perPage });
+      if (listErr) throw listErr;
+      const users = listData?.users ?? [];
+      ownerUser = users.find((u) => u.email?.toLowerCase() === ownerEmail.toLowerCase());
+      if (ownerUser || users.length < perPage) break;
+    }
     if (!ownerUser) {
       console.warn(`Owner user "${ownerEmail}" not found in Supabase Auth. Create it first in Dashboard.`);
     } else {

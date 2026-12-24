@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getClientIp } from "@/lib/auth-guard";
 import { fetchPublicQrScan } from "@/lib/public-queries";
 import { cacheKeys, checkRateLimit, TTL } from "@/lib/cache";
 import { safeGet, safeSet } from "@/lib/redis";
@@ -9,10 +10,7 @@ export async function GET(
   context: { params: Promise<{ shortToken: string }> }
 ) {
   try {
-    const ip =
-      req.headers.get("cf-connecting-ip") ||
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "unknown";
+    const ip = getClientIp(req);
     const rl = await checkRateLimit({ bucket: "pub-qr", ip, limit: 120 });
     if (!rl.allowed) {
       return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });

@@ -40,7 +40,7 @@ export async function GET(req: Request) {
     }),
     admin
       .from("dress_items")
-      .select("id, size_code, sold_at, active_qr_tag_id, qr_tags(id, tag_code, short_token), design_variants(color_label, dress_groups(group_code))")
+      .select("id, size_code, sold_at, active_qr_tag_id, qr_tags(id, tag_code, short_token), design_variants(color_label, dress_groups!group_id(group_code))")
       .eq("shop_id", access.shopId)
       .eq("status", "sold")
       .not("active_qr_tag_id", "is", null)

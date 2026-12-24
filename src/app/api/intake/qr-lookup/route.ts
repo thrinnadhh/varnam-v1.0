@@ -56,7 +56,7 @@ export async function GET(req: Request) {
   if (tag.status === "assigned") {
     const { data: item } = await admin
       .from("dress_items")
-      .select("id, size_code, status, design_variants(color_label, dress_groups(title, group_code))")
+      .select("id, size_code, status, design_variants(color_label, dress_groups!group_id(title, group_code))")
       .eq("active_qr_tag_id", tag.id)
       .maybeSingle();
 

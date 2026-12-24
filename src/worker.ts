@@ -17,10 +17,33 @@ function attachWorkerEnv(env: WorkerEnv) {
   }
 }
 
+function withSecurityHeaders(res: Response, request: Request): Response {
+  const headers = new Headers(res.headers);
+  if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
+  if (!headers.has("Content-Security-Policy")) {
+    headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  }
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  if (request.url.startsWith("https://") && !headers.has("Strict-Transport-Security")) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 const worker = {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     attachWorkerEnv(env);
-    return vinextHandler.fetch(request, env as never, ctx);
+    const res = await vinextHandler.fetch(request, env as never, ctx);
+    return withSecurityHeaders(res, request);
   },
 
   async scheduled(

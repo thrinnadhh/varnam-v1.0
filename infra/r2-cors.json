@@ -2,8 +2,7 @@
   {
     "allowed": {
       "origins": [
-        "https://varnam-boutique-qr.thrinnadhh369-b98.workers.dev",
-        "http://localhost:5173"
+        "https://varnam-boutique-qr.thrinnadhh369-b98.workers.dev"
       ],
       "methods": ["GET", "PUT", "HEAD"],
       "headers": [

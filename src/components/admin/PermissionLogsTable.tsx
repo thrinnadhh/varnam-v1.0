@@ -2,6 +2,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCcw, ShieldCheck } from "lucide-react";
+import { getRoleDisplayLabel, type StaffRole } from "@/lib/rbac/permissions";
+
+export interface EditableMemberPermissionRow {
+  id: string;
+  user_id: string;
+  name: string;
+  role: StaffRole;
+  custom_role_label?: string | null;
+  staff_code?: string | null;
+  product_table_access?: "off" | "read_only" | "read_write";
+  can_update_bills?: boolean;
+  can_approve_prices?: boolean;
+  can_update_permissions?: boolean;
+  is_active: boolean;
+}
 
 interface PermissionLogRow {
   id: string;
@@ -27,8 +42,12 @@ interface MemberOption {
 
 export function PermissionLogsTable({
   initialTargetUserId = "",
+  editableMembers = [],
+  onPermissionChanged,
 }: {
   initialTargetUserId?: string;
+  editableMembers?: EditableMemberPermissionRow[];
+  onPermissionChanged?: () => void;
 }) {
   const [targetUserId, setTargetUserId] = useState(initialTargetUserId);
   const [permissionKey, setPermissionKey] = useState("all");
@@ -42,6 +61,8 @@ export function PermissionLogsTable({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,12 +102,71 @@ export function PermissionLogsTable({
     void load();
   }, [load]);
 
+  async function updateTablePermission(
+    m: EditableMemberPermissionRow,
+    nextVal: "off" | "read_only" | "read_write"
+  ) {
+    setSavingId(m.id);
+    setError(null);
+    setSaveNote(null);
+    try {
+      const res = await fetch(`/api/admin/staff/${m.id}/table-permission`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          product_table_access: nextVal,
+          note: "Updated from Permission Logs console",
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to update table permission");
+      setSaveNote(`Updated Product Table access for ${m.name} → ${nextVal.replace("_", " ")}.`);
+      onPermissionChanged?.();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update permission");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function updateAdminToggle(
+    m: EditableMemberPermissionRow,
+    key: "can_update_bills" | "can_approve_prices" | "can_update_permissions",
+    nextVal: boolean
+  ) {
+    setSavingId(m.id);
+    setError(null);
+    setSaveNote(null);
+    try {
+      const res = await fetch(`/api/admin/staff/${m.id}/admin-permissions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          [key]: nextVal,
+          note: "Updated from Permission Logs console",
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(json.error || "Failed to update admin permission");
+      setSaveNote(`Updated ${key} for ${m.name} → ${nextVal ? "ON" : "OFF"}.`);
+      onPermissionChanged?.();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update admin permission");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  const nonOwnerMembers = editableMembers.filter((m) => m.role !== "owner");
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#B45309]/30 bg-[#FFFDF7] px-4 py-3 text-xs">
         <div className="flex items-center gap-2 font-semibold text-[#78350F]">
           <ShieldCheck className="h-4 w-4 text-[#B45309]" />
-          Owner-Only Immutable Permission Assignment History ({total})
+          Owner-Only Permission Controls &amp; Immutable History ({total})
         </div>
         <button
           type="button"
@@ -97,6 +177,98 @@ export function PermissionLogsTable({
           <RefreshCcw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
         </button>
       </div>
+
+      {saveNote && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+          {saveNote}
+        </div>
+      )}
+
+      {nonOwnerMembers.length > 0 && (
+        <div className="overflow-x-auto rounded-2xl border border-[#E6DDD0] bg-white">
+          <div className="border-b border-[#E6DDD0] bg-[#FAF7F2] px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider text-[#78350F]">
+            Edit Live Staff Permissions (Changes Are Logged Automatically Below)
+          </div>
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#E6DDD0] bg-[#FAF7F2]/50 text-[10px] uppercase text-[#78716C]">
+              <tr>
+                <th className="px-4 py-2.5">Staff Member</th>
+                <th className="px-4 py-2.5">Role</th>
+                <th className="px-4 py-2.5">Product Table</th>
+                <th className="px-4 py-2.5">Admin Controls</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E6DDD0]">
+              {nonOwnerMembers.map((m) => (
+                <tr key={m.id} className={!m.is_active ? "opacity-60" : undefined}>
+                  <td className="px-4 py-2.5 font-semibold text-[#1C1917]">
+                    {m.name}
+                    {m.staff_code && (
+                      <span className="ml-1.5 rounded bg-[#F3EDE4] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[#78716C]">
+                        {m.staff_code}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="font-medium">{getRoleDisplayLabel(m.role)}</span>
+                    {m.custom_role_label && (
+                      <span className="ml-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                        {m.custom_role_label}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <select
+                      disabled={savingId === m.id}
+                      value={m.product_table_access ?? "read_only"}
+                      onChange={(e) =>
+                        void updateTablePermission(
+                          m,
+                          e.target.value as "off" | "read_only" | "read_write"
+                        )
+                      }
+                      className="rounded-lg border border-[#E6DDD0] bg-white px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+                    >
+                      <option value="off">Off</option>
+                      <option value="read_only">Read Only</option>
+                      <option value="read_write">Read &amp; Write</option>
+                    </select>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {m.role === "admin" ? (
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {(
+                          [
+                            ["can_update_bills", "Bills"],
+                            ["can_approve_prices", "Prices"],
+                            ["can_update_permissions", "Perms"],
+                          ] as const
+                        ).map(([k, label]) => {
+                          const checked = m[k] !== false;
+                          return (
+                            <label key={k} className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                              <input
+                                type="checkbox"
+                                disabled={savingId === m.id}
+                                checked={checked}
+                                onChange={(e) => void updateAdminToggle(m, k, e.target.checked)}
+                                className="h-3.5 w-3.5 accent-[#B45309]"
+                              />
+                              {label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[#78716C]">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 rounded-2xl border border-[#E6DDD0] bg-white p-3">
         <select

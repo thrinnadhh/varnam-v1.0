@@ -116,15 +116,26 @@ export function CheckoutCart({
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="text-[10px] font-medium text-[var(--ink-muted)]">Price ₹</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={line.unit_price}
-                    onChange={(e) =>
-                      onUpdateLine(line.id, { unit_price: Math.max(0, Number(e.target.value)) })
-                    }
-                    className="min-h-[36px] w-full rounded-lg border border-[var(--border-warm)] bg-white px-2 text-xs tabular-nums"
-                  />
+                  {line.dress_item_id !== null ? (
+                    <input
+                      type="number"
+                      min={0}
+                      value={line.unit_price}
+                      readOnly
+                      aria-readonly="true"
+                      className="min-h-[36px] w-full rounded-lg border border-[var(--border-warm)] bg-neutral-100 px-2 text-xs tabular-nums text-[var(--ink-muted)] cursor-not-allowed"
+                    />
+                  ) : (
+                    <input
+                      type="number"
+                      min={0}
+                      value={line.unit_price}
+                      onChange={(e) =>
+                        onUpdateLine(line.id, { unit_price: Math.max(0, Number(e.target.value)) })
+                      }
+                      className="min-h-[36px] w-full rounded-lg border border-[var(--border-warm)] bg-white px-2 text-xs tabular-nums"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="text-[10px] font-medium text-[var(--ink-muted)]">Line Disc ₹</label>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, ArrowRightLeft, RefreshCw, Unlink, CheckCircle2 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
@@ -44,6 +44,16 @@ export function NodeInspectorDrawer({
   const [targetGroupId, setTargetGroupId] = useState(otherGroups[0]?.id ?? "");
   const [replaceQuery, setReplaceQuery] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const nodeId = node?.itemId ?? null;
+  const nodeShelfNote = node?.shelfNote ?? "";
+  const defaultGroupId = otherGroups[0]?.id ?? "";
+
+  useEffect(() => {
+    setShelfNote(nodeShelfNote);
+    setTargetGroupId(defaultGroupId);
+    setReplaceQuery("");
+  }, [nodeId, nodeShelfNote, defaultGroupId]);
 
   if (!node) return null;
 

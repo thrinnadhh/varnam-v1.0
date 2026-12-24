@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   const { data: variants, error } = await admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, approval_status, dress_groups(id, group_code, title, category, fabric_note, base_price), dress_items(id, size_code, status, shelf_note, qr_tags(display_code, short_token))"
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, approval_status, dress_groups!group_id(id, group_code, title, category, fabric_note, base_price), dress_items(id, size_code, status, shelf_note, qr_tags(display_code, short_token))"
     )
     .eq("shop_id", access.shopId)
     .eq("is_archived", false)

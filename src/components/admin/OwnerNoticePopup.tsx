@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Bell, Check } from "lucide-react";
 import { extractApiError } from "@/lib/api/client";
+import { useStaffSession } from "@/hooks/useStaffSession";
 
 interface OwnerNotice {
   id: string;
@@ -13,25 +14,58 @@ interface OwnerNotice {
   created_at: string;
 }
 
+const DISMISS_STORAGE_PREFIX = "varnam_notice_dismissed:";
+
+function isDismissedInSession(noticeId: string): boolean {
+  try {
+    return typeof window !== "undefined" && window.sessionStorage.getItem(`${DISMISS_STORAGE_PREFIX}${noticeId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markDismissedInSession(noticeId: string): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem(`${DISMISS_STORAGE_PREFIX}${noticeId}`, "1");
+    }
+  } catch {
+    // ignore storage errors (e.g. private browsing restrictions)
+  }
+}
+
 export function OwnerNoticePopup({ enabled }: { enabled: boolean }) {
+  const { role, loading: sessionLoading } = useStaffSession({ redirectOnUnauth: false });
   const [notices, setNotices] = useState<OwnerNotice[]>([]);
   const [acking, setAcking] = useState(false);
   const [ackError, setAckError] = useState<string | null>(null);
 
+  const isOwner = role === "owner";
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || sessionLoading) return;
     fetch("/api/admin/notices", { cache: "no-store" })
       .then(async (r) => (r.ok ? ((await r.json()) as { notices?: OwnerNotice[] }) : null))
       .then((d) => {
-        if (d?.notices) setNotices(d.notices);
+        if (d?.notices) {
+          setNotices(
+            isOwner ? d.notices : d.notices.filter((n) => !isDismissedInSession(n.id))
+          );
+        }
       })
       .catch(() => {});
-  }, [enabled]);
+  }, [enabled, sessionLoading, isOwner]);
 
-  if (!enabled || notices.length === 0) return null;
+  if (!enabled || sessionLoading || notices.length === 0) return null;
   const active = notices[0];
 
-  async function dismiss() {
+  function dismissForNow() {
+    markDismissedInSession(active.id);
+    setAckError(null);
+    setNotices((prev) => prev.filter((n) => n.id !== active.id));
+  }
+
+  async function acknowledge() {
     setAcking(true);
     setAckError(null);
     try {
@@ -71,20 +105,38 @@ export function OwnerNoticePopup({ enabled }: { enabled: boolean }) {
           </div>
         </div>
         <p className="text-xs leading-relaxed text-[#1C1917]">{active.message}</p>
+        {!isOwner && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"
+          >
+            Owner acknowledgment required. You can dismiss this notice for your current session and continue working.
+          </div>
+        )}
         {ackError && (
           <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
             {ackError}
           </p>
         )}
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={acking}
-            onClick={() => void dismiss()}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-5 text-xs font-bold text-white hover:bg-[#1E293B] disabled:opacity-60"
-          >
-            <Check className="h-4 w-4" /> Acknowledge
-          </button>
+        <div className="flex justify-end gap-2">
+          {isOwner ? (
+            <button
+              type="button"
+              disabled={acking}
+              onClick={() => void acknowledge()}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-5 text-xs font-bold text-white hover:bg-[#1E293B] disabled:opacity-60"
+            >
+              <Check className="h-4 w-4" /> Acknowledge
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={dismissForNow}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B1B3D] px-5 text-xs font-bold text-white hover:bg-[#1E293B]"
+            >
+              Dismiss for Now
+            </button>
+          )}
         </div>
       </div>
     </div>

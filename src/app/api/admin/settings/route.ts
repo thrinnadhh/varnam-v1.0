@@ -7,6 +7,7 @@ import { invalidateInventoryCache } from "@/lib/cache";
 import { safeDel } from "@/lib/redis";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import {
   HEX_COLOR_RE,
   sanitizeAlertPrefs,
@@ -102,7 +103,8 @@ export async function GET(req: Request) {
   if (!guard.ok) return guard.response;
 
   const { access } = guard;
-  const { data: shop, error } = await access.supabase
+  const admin = createAdminSupabaseClient();
+  const { data: shop, error } = await admin
     .from("shops")
     .select(SELECT_COLS)
     .eq("id", access.shopId)
@@ -152,20 +154,23 @@ export async function PATCH(req: Request) {
 
     const d = parsed.data;
 
-    // Owner-only security & guardrail settings (AUD-03)
+    // Owner-only security, tax/billing identity & guardrail settings (AUD-03)
     const touchesOwnerOnly =
       d.new_staff_pin !== undefined ||
       d.max_discount_pct !== undefined ||
       d.discount_pin_required !== undefined ||
       d.require_price_approval !== undefined ||
-      d.auto_lock_minutes !== undefined;
+      d.auto_lock_minutes !== undefined ||
+      d.upi_id !== undefined ||
+      d.gstin !== undefined ||
+      d.billing_mode !== undefined;
     if (touchesOwnerOnly && guard.access.role !== "owner") {
       return NextResponse.json(
         {
           error: {
             code: "OWNER_ONLY_SETTING",
             message:
-              "Forbidden: Only the Shop Owner can modify handover PIN, discount caps, price approval rules, or auto-lock timer.",
+              "Forbidden: Only the Shop Owner can modify UPI ID, GSTIN, billing mode, handover PIN, discount caps, price approval rules, or auto-lock timer.",
           },
         },
         { status: 403 }
@@ -204,7 +209,8 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "No settings fields provided" }, { status: 400 });
     }
 
-    const { data, error } = await guard.access.supabase
+    const admin = createAdminSupabaseClient();
+    const { data, error } = await admin
       .from("shops")
       .update(updates)
       .eq("id", guard.access.shopId)

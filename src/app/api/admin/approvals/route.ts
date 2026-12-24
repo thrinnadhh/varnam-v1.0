@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   let query = admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, fabric_override, retail_price, submitted_price, submitted_by, image_urls, approval_status, approved_by, approved_at, approval_note, updated_at, dress_groups(group_code, title), dress_items(id, size_code, qr_tags(display_code))"
+      "id, group_id, color_label, fabric_override, retail_price, submitted_price, submitted_by, image_urls, approval_status, approved_by, approved_at, approval_note, updated_at, dress_groups!group_id(group_code, title), dress_items(id, size_code, qr_tags(display_code))"
     )
     .eq("shop_id", access.shopId)
     .eq("is_archived", false)

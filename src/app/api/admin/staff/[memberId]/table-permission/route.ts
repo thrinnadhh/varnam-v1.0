@@ -41,12 +41,31 @@ export async function PATCH(
   }
   const { data: target } = await admin
     .from("shop_members")
-    .select("id, user_id, role, staff_code, product_table_access")
+    .select("id, user_id, role, branch_id, staff_code, product_table_access, recruitment_status")
     .eq("id", memberId)
     .eq("shop_id", access.shopId)
     .maybeSingle();
 
   if (!target) return NextResponse.json({ error: "Member not found" }, { status: 404 });
+
+  const targetBranchId = (target.branch_id as string | null) ?? access.shopId;
+  if (access.role === "admin" && targetBranchId !== access.branchId) {
+    return NextResponse.json(
+      { error: "Forbidden: Admins can only modify permissions for staff in their assigned branch." },
+      { status: 403 }
+    );
+  }
+
+  if (
+    access.role !== "owner" &&
+    (target.recruitment_status === "pending_owner_approval" ||
+      target.recruitment_status === "rejected")
+  ) {
+    return NextResponse.json(
+      { error: "Forbidden: Only Shop Owner can modify pending or rejected staff accounts." },
+      { status: 403 }
+    );
+  }
 
   if (!canManageTargetRole(access.role, target.role as StaffRole)) {
     return NextResponse.json(

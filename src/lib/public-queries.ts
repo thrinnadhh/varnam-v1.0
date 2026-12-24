@@ -243,19 +243,27 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
   const { data: groupVariants } = await admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, image_urls, retail_price, fabric_override, approval_status, dress_items(id, size_code, status)"
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, approval_status, dress_items(id, size_code, status)"
     )
     .eq("group_id", group.id)
     .order("created_at", { ascending: true });
 
   const showPrices = Boolean((shop as RawShopRow).show_public_prices);
   const typedGroup = group as RawGroupRow;
-  const allCards = ((groupVariants ?? []) as RawVariantRow[]).map((v) =>
+  const rawGroupVariants = (groupVariants ?? []) as Array<RawVariantRow & { is_archived?: boolean | null }>;
+  const allCards = rawGroupVariants.map((v) =>
     toPublicVariantCard(v, typedGroup, showPrices)
+  );
+  const visibleIds = new Set(
+    rawGroupVariants
+      .filter((v) => v.is_archived !== true && v.approval_status !== "rejected")
+      .map((v) => v.id)
   );
 
   const scannedCard = allCards.find((c) => c.id === variant.id) ?? null;
-  const siblings = allCards.filter((c) => c.id !== variant.id && c.available_count > 0);
+  const siblings = allCards.filter(
+    (c) => c.id !== variant.id && c.available_count > 0 && visibleIds.has(c.id)
+  );
 
   return {
     state: item.status === "sold" ? "sold_item" : "available_item",
@@ -272,16 +280,35 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
   };
 }
 
+function maskPhone(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 0) return null;
+  if (digits.length <= 4) return "*".repeat(digits.length);
+  return `${"*".repeat(digits.length - 4)}${digits.slice(-4)}`;
+}
+
+function maskEmail(email: string | null | undefined): string | null {
+  if (!email) return null;
+  const trimmed = email.trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0 || atIdx === trimmed.length - 1) return null;
+  const domain = trimmed.slice(atIdx + 1);
+  return `${trimmed[0]}***@${domain}`;
+}
+
 export async function fetchPublicVariant(variantId: string): Promise<PublicVariantResponse | null> {
   const admin = createAdminSupabaseClient();
 
   const { data: variant } = await admin
     .from("design_variants")
-    .select("id, shop_id, group_id, color_label, image_urls, retail_price, fabric_override")
+    .select("id, shop_id, group_id, color_label, image_urls, retail_price, fabric_override, is_archived, approval_status")
     .eq("id", variantId)
     .maybeSingle();
 
-  if (!variant) return null;
+  if (!variant || variant.is_archived === true || variant.approval_status === "rejected") {
+    return null;
+  }
 
   const [{ data: shop }, { data: group }, { data: groupVariants }] = await Promise.all([
     admin
@@ -297,9 +324,11 @@ export async function fetchPublicVariant(variantId: string): Promise<PublicVaria
     admin
       .from("design_variants")
       .select(
-        "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+        "id, group_id, color_label, image_urls, retail_price, fabric_override, approval_status, dress_items(id, size_code, status)"
       )
       .eq("group_id", variant.group_id)
+      .eq("is_archived", false)
+      .neq("approval_status", "rejected")
       .order("created_at", { ascending: true }),
   ]);
 
@@ -342,9 +371,11 @@ export async function fetchPublicShopCatalog(shopCode: string) {
   const { data: variants } = await admin
     .from("design_variants")
     .select(
-      "id, group_id, color_label, image_urls, retail_price, fabric_override, dress_items(id, size_code, status)"
+      "id, group_id, color_label, image_urls, retail_price, fabric_override, approval_status, dress_items(id, size_code, status)"
     )
-    .eq("shop_id", typedShop.id);
+    .eq("shop_id", typedShop.id)
+    .eq("is_archived", false)
+    .neq("approval_status", "rejected");
 
   const variantsByGroup = new Map<string, RawVariantRow[]>();
   for (const v of (variants ?? []) as RawVariantRow[]) {
@@ -379,7 +410,7 @@ export async function fetchPublicReceipt(publicToken: string): Promise<PublicRec
   const { data: invoice } = await admin
     .from("invoices")
     .select(
-      "id, shop_id, transaction_id, invoice_number, invoice_type, customer_name, customer_phone, subtotal, discount_amount, tax_amount, grand_total, status, created_at"
+      "id, shop_id, transaction_id, invoice_number, invoice_type, customer_name, customer_phone, customer_email, subtotal, discount_amount, tax_amount, grand_total, status, created_at"
     )
     .eq("public_token", publicToken)
     .maybeSingle();
@@ -406,21 +437,25 @@ export async function fetchPublicReceipt(publicToken: string): Promise<PublicRec
 
   if (!shop) return null;
 
+  const maskedEmail = maskEmail((invoice as { customer_email?: string | null }).customer_email);
+  const publicInvoice: PublicReceiptResponse["invoice"] & { customer_email?: string | null } = {
+    transaction_id: (invoice as { transaction_id?: string }).transaction_id ?? invoice.invoice_number,
+    invoice_number: invoice.invoice_number,
+    invoice_type: invoice.invoice_type,
+    customer_name: invoice.customer_name,
+    customer_phone: maskPhone(invoice.customer_phone),
+    ...(maskedEmail ? { customer_email: maskedEmail } : {}),
+    subtotal: Number(invoice.subtotal),
+    discount_amount: Number(invoice.discount_amount),
+    tax_amount: Number(invoice.tax_amount),
+    grand_total: Number(invoice.grand_total),
+    status: invoice.status,
+    created_at: invoice.created_at,
+  };
+
   return {
     shop: shop as PublicReceiptResponse["shop"],
-    invoice: {
-      transaction_id: (invoice as { transaction_id?: string }).transaction_id ?? invoice.invoice_number,
-      invoice_number: invoice.invoice_number,
-      invoice_type: invoice.invoice_type,
-      customer_name: invoice.customer_name,
-      customer_phone: invoice.customer_phone,
-      subtotal: Number(invoice.subtotal),
-      discount_amount: Number(invoice.discount_amount),
-      tax_amount: Number(invoice.tax_amount),
-      grand_total: Number(invoice.grand_total),
-      status: invoice.status,
-      created_at: invoice.created_at,
-    },
+    invoice: publicInvoice,
     items: (items ?? []).map((it) => ({
       ...it,
       unit_price: Number(it.unit_price),

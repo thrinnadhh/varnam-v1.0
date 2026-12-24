@@ -50,22 +50,18 @@ export async function POST(req: Request) {
   const email = parsed.data.email.toLowerCase();
   const admin = createAdminSupabaseClient();
 
-  // Check if shop_code is already taken
-  const { data: existingShop } = await admin
-    .from("shops")
-    .select("id")
-    .eq("shop_code", shopCode)
-    .maybeSingle();
-  if (existingShop) {
-    return NextResponse.json(
-      {
-        error: {
-          code: "SHOP_CODE_TAKEN",
-          message: `Shop code "${shopCode}" is already registered. Please sign in or pick a different code.`,
-        },
-      },
-      { status: 409 }
-    );
+  // If the requested shop_code already exists, automatically append a numeric suffix
+  // while keeping the code within 3–5 uppercase alphanumeric characters (e.g. KCH -> KCH2).
+  let resolvedShopCode = shopCode;
+  for (let suffix = 2; suffix <= 999; suffix++) {
+    const { data: taken } = await admin
+      .from("shops")
+      .select("id")
+      .eq("shop_code", resolvedShopCode)
+      .maybeSingle();
+    if (!taken) break;
+    const baseLen = Math.max(1, 5 - String(suffix).length);
+    resolvedShopCode = `${shopCode.slice(0, baseLen)}${suffix}`;
   }
 
   // Locate existing auth user by email (paginated safely)
@@ -129,6 +125,8 @@ export async function POST(req: Request) {
       email_confirm: true,
       user_metadata: {
         full_name: parsed.data.owner_name,
+      },
+      app_metadata: {
         must_change_password: false,
       },
     });
@@ -147,7 +145,7 @@ export async function POST(req: Request) {
   }
 
   const { data: provisioned, error: provErr } = await admin.rpc("provision_new_shop", {
-    p_shop_code: shopCode,
+    p_shop_code: resolvedShopCode,
     p_name: parsed.data.name,
     p_owner_user_id: ownerUserId,
     p_pin_hash: parsed.data.pin ? hashPin(parsed.data.pin) : null,
@@ -166,13 +164,35 @@ export async function POST(req: Request) {
     );
   }
 
+  const shopObj = (provisioned as { shop?: { id?: string; shop_code?: string } })?.shop ?? null;
+
+  // Start newly self-registered shops in pending-payment state until activated
+  // via Cashfree payment or a valid platform coupon/free-trial code on /activate.
+  if (shopObj?.id) {
+    await admin
+      .from("shop_subscriptions")
+      .update({
+        status: "locked",
+        lock_reason: "Activation required: complete payment or apply a coupon code.",
+      })
+      .eq("shop_id", shopObj.id);
+    await admin
+      .from("shops")
+      .update({
+        account_status: "on_hold",
+        payment_status: "unpaid",
+        status_reason: "Activation required: complete payment or apply a coupon code.",
+      })
+      .eq("id", shopObj.id);
+  }
+
   await evictRbacCache({ userId: ownerUserId });
 
   return NextResponse.json(
     {
       ok: true,
-      shop: (provisioned as { shop?: unknown })?.shop ?? null,
-      defaultHome: "/admin",
+      shop: shopObj,
+      defaultHome: "/activate",
     },
     { status: 201 }
   );

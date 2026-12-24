@@ -61,11 +61,15 @@ function RegisterFormInner() {
           ...(pin ? { pin } : {}),
         }),
       });
-      const json = await res.json().catch(() => null);
+      const json = (await res.json().catch(() => null)) as {
+        shop?: { shop_code?: string };
+      } | null;
       if (!res.ok) {
         setErrorMsg(extractApiError(json, "Registration failed. Please try again.").message);
         return;
       }
+
+      const assignedCode = json?.shop?.shop_code || code;
 
       // Immediately sign in the newly registered owner
       const supabase = createClient();
@@ -75,13 +79,15 @@ function RegisterFormInner() {
       });
 
       setDone(true);
-      pushToast(`Boutique "${shopName.trim()}" registered!`);
+      pushToast(`Boutique "${shopName.trim()}" registered with code ${assignedCode}!`);
 
       if (signInErr) {
         router.replace(`/login?email=${encodeURIComponent(email.trim().toLowerCase())}`);
         return;
       }
-      router.replace("/admin");
+      const planParam = searchParams.get("plan") || "starter";
+      const billingParam = searchParams.get("billing") || "monthly";
+      router.replace(`/activate?plan=${encodeURIComponent(planParam)}&billing=${encodeURIComponent(billingParam)}`);
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Network error while registering shop.");
@@ -113,6 +119,16 @@ function RegisterFormInner() {
               </p>
             </div>
           </div>
+
+          <div className="mt-4 grid grid-cols-4 gap-1.5 rounded-2xl border border-[var(--line)] bg-[#FAF7F2] p-2 text-center text-[10px] font-semibold text-[var(--ink)]">
+            <div className="rounded-lg bg-white py-1.5 shadow-2xs">Owner</div>
+            <div className="rounded-lg bg-white py-1.5 shadow-2xs">Admin</div>
+            <div className="rounded-lg bg-white py-1.5 shadow-2xs">Sales</div>
+            <div className="rounded-lg bg-white py-1.5 shadow-2xs">Cash Mgr</div>
+          </div>
+          <p className="mt-1.5 text-center text-[10px] text-[var(--muted)]">
+            All 4 roles included. You start as Owner and can invite Admin, Salesperson &amp; Cash Manager right inside Staff Management.
+          </p>
 
           {done ? (
             <div className="mt-6 flex flex-col items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-6 text-center text-xs text-emerald-800">

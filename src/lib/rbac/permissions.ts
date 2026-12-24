@@ -215,7 +215,7 @@ export function getRoleDisplayLabel(role: EffectiveAccessState | string | null |
       return "Admin";
     case "billing_manager":
     case "cashier":
-      return "Billing Manager";
+      return "Cash Manager";
     case "salesperson":
       return "Salesperson";
     case "handover_locked":

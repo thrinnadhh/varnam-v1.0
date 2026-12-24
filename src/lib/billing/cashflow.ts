@@ -59,6 +59,62 @@ export function resolveIstRange(params: {
   };
 }
 
+const PAGE_SIZE = 1000;
+
+async function fetchAllInvoices(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  shopId: string,
+  fromIso: string,
+  toIso: string
+) {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await admin
+      .from("invoices")
+      .select(
+        "id, transaction_id, invoice_number, public_token, customer_name, customer_phone, is_walk_in, payment_mode, discount_amount, grand_total, status, created_at, invoice_items(id), invoice_payments(method, amount)"
+      )
+      .eq("shop_id", shopId)
+      .gte("created_at", fromIso)
+      .lte("created_at", toIso)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw new Error(error.message);
+    const batch = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+async function fetchAllReturns(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  shopId: string,
+  fromIso: string,
+  toIso: string
+) {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await admin
+      .from("invoice_returns")
+      .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices(transaction_id, customer_name)")
+      .eq("shop_id", shopId)
+      .gte("created_at", fromIso)
+      .lte("created_at", toIso)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw new Error(error.message);
+    const batch = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
 export async function computeShopCashflow(params: {
   shopId: string;
   period?: string | null;
@@ -70,29 +126,10 @@ export async function computeShopCashflow(params: {
   const modeFilter = (params.paymentMode || "all").toLowerCase();
   const admin = createAdminSupabaseClient();
 
-  const [{ data: invoices, error: invErr }, { data: returns, error: retErr }] = await Promise.all([
-    admin
-      .from("invoices")
-      .select(
-        "id, transaction_id, invoice_number, public_token, customer_name, customer_phone, is_walk_in, payment_mode, discount_amount, grand_total, status, created_at, invoice_items(id), invoice_payments(method, amount)"
-      )
-      .eq("shop_id", params.shopId)
-      .gte("created_at", range.fromIso)
-      .lte("created_at", range.toIso)
-      .order("created_at", { ascending: false })
-      .limit(1000),
-    admin
-      .from("invoice_returns")
-      .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices(transaction_id, customer_name)")
-      .eq("shop_id", params.shopId)
-      .gte("created_at", range.fromIso)
-      .lte("created_at", range.toIso)
-      .order("created_at", { ascending: false })
-      .limit(1000),
+  const [invoices, returns] = await Promise.all([
+    fetchAllInvoices(admin, params.shopId, range.fromIso, range.toIso),
+    fetchAllReturns(admin, params.shopId, range.fromIso, range.toIso),
   ]);
-
-  if (invErr) throw new Error(invErr.message);
-  if (retErr) throw new Error(retErr.message);
 
   let grossTotal = 0;
   let grossCash = 0;
@@ -188,17 +225,24 @@ export async function computeShopCashflow(params: {
   let refundsCash = 0;
   let refundsUpi = 0;
   let refundsStoreCredit = 0;
+  let refundsOther = 0;
 
-  for (const r of returns ?? []) {
+  for (const r of returns) {
     const amt = Number(r.refund_amount ?? 0);
-    const method = r.refund_method as string;
-    if (modeFilter === "cash" && method !== "cash") continue;
-    if (modeFilter === "upi" && method !== "upi") continue;
+    const method = String(r.refund_method || "").toLowerCase();
+    if (modeFilter !== "all") {
+      if (modeFilter === "upi_cash") {
+        if (method !== "cash" && method !== "upi") continue;
+      } else if (method !== modeFilter) {
+        continue;
+      }
+    }
 
     refundsTotal += amt;
     if (method === "cash") refundsCash += amt;
     else if (method === "upi") refundsUpi += amt;
-    else refundsStoreCredit += amt;
+    else if (method === "store_credit") refundsStoreCredit += amt;
+    else refundsOther += amt;
 
     const istDate = formatIstDate(new Date(r.created_at as string));
     const bucketKey = range.bucketByMonth ? istDate.slice(0, 7) : istDate;
@@ -245,9 +289,11 @@ export async function computeShopCashflow(params: {
       refunds_cash: Math.round(refundsCash * 100) / 100,
       refunds_upi: Math.round(refundsUpi * 100) / 100,
       refunds_store_credit: Math.round(refundsStoreCredit * 100) / 100,
+      refunds_other: Math.round(refundsOther * 100) / 100,
       net_cash_flow: Math.round((grossTotal - refundsTotal) * 100) / 100,
       net_cash: Math.round((grossCash - refundsCash) * 100) / 100,
       net_upi: Math.round((grossUpi - refundsUpi) * 100) / 100,
+      net_other: Math.round((grossOther - refundsOther) * 100) / 100,
       total_transactions: ledger.filter((l) => l.type === "sale").length,
       returns_count: ledger.filter((l) => l.type === "return").length,
       total_discounts_given: Math.round(totalDiscounts * 100) / 100,

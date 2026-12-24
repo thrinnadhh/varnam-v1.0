@@ -26,6 +26,7 @@ loadEnvLocal();
 const BASE_URL = (process.env.QA_BASE_URL || "http://localhost:3001").replace(/\/+$/, "");
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 const MANIFEST_PATH = path.join(process.cwd(), "tmp", "qa-seed-manifest.json");
 
 if (!fs.existsSync(MANIFEST_PATH)) {
@@ -198,6 +199,16 @@ async function run() {
       decision: "approved",
     });
     record("B", "Full admin (can_approve_prices=true) allowed on approvals/stamp", rAllow.status === 200, rAllow.status === 200 ? `status=200` : fmtFail(rAllow.status, rAllow.text));
+    // Revert pendingVariantId back to pending_approval so Suite E tests a genuinely pending tag
+    if (SERVICE_KEY && rAllow.status === 200) {
+      const revertClient = createClient(SUPABASE_URL, SERVICE_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      await revertClient
+        .from("design_variants")
+        .update({ approval_status: "pending_approval", approved_by: null, approved_at: null })
+        .eq("id", shop1.sampleIds.pendingVariantId);
+    }
   }
 
   const aPerm = await apiReq(adminFull1.cookieHeader, "PATCH", `/api/admin/staff/${shop1.users.adminRestricted.memberId}/admin-permissions`, {
@@ -441,6 +452,396 @@ async function run() {
   } else {
     record("F", "Owner reset-password for F7 setup succeeded", false, fmtFail(resetRes.status, resetRes.text));
   }
+
+  // --- Suite G: 028_mantis_closure.sql & Mantis Audit Regression Checks ---
+  const anonClient = createClient(SUPABASE_URL, ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const serviceClient = SERVICE_KEY
+    ? createClient(SUPABASE_URL, SERVICE_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
+
+  // G1. Unauthenticated anon PostgREST RPC calls must fail
+  for (const [fnName, args] of [
+    ["get_shop_subscription_status", { p_shop_id: shop1.shopId }],
+    [
+      "get_owner_kpi_summary",
+      {
+        p_shop_id: shop1.shopId,
+        p_branch_id: null,
+        p_from: new Date(Date.now() - 86400000).toISOString(),
+        p_to: new Date().toISOString(),
+      },
+    ],
+  ] as const) {
+    const rpcRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+      method: "POST",
+      headers: {
+        apikey: ANON_KEY,
+        Authorization: `Bearer ${ANON_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(args),
+    });
+    const rpcText = await rpcRes.text();
+    const blocked =
+      rpcRes.status === 401 ||
+      rpcRes.status === 403 ||
+      rpcRes.status === 404 ||
+      rpcText.includes("42501") ||
+      rpcText.toLowerCase().includes("permission denied");
+    record(
+      "G",
+      `Anon PostgREST RPC ${fnName} blocked`,
+      blocked,
+      `status=${rpcRes.status} body=${truncBody(rpcText, 120)}`
+    );
+  }
+  void anonClient;
+
+  // G2. Column-level SELECT lockdown for sales1
+  const { error: pinErr } = await sales1.client
+    .from("shops")
+    .select("staff_pin_hash")
+    .eq("id", shop1.shopId)
+    .limit(1);
+  record(
+    "G",
+    "Direct PostgREST SELECT shops.staff_pin_hash denied for sales1 (42501)",
+    Boolean(pinErr) && pinErr?.code === "42501",
+    pinErr ? `err(${pinErr.code ?? "?"})=${pinErr.message}` : "ERROR: staff_pin_hash readable!"
+  );
+
+  const { data: safeShop, error: safeShopErr } = await sales1.client
+    .from("shops")
+    .select("id, name")
+    .eq("id", shop1.shopId)
+    .limit(1);
+  record(
+    "G",
+    "Direct PostgREST SELECT shops.id,name works for sales1",
+    safeShopErr === null && Array.isArray(safeShop) && safeShop.length === 1,
+    safeShopErr ? `err(${safeShopErr.code ?? "?"})=${safeShopErr.message}` : `rows=${safeShop?.length ?? 0}`
+  );
+
+  const { error: costErr } = await sales1.client
+    .from("design_variants")
+    .select("cost_price")
+    .eq("shop_id", shop1.shopId)
+    .limit(1);
+  record(
+    "G",
+    "Direct PostgREST SELECT design_variants.cost_price denied for sales1 (42501)",
+    Boolean(costErr) && costErr?.code === "42501",
+    costErr ? `err(${costErr.code ?? "?"})=${costErr.message}` : "ERROR: cost_price readable!"
+  );
+
+  const { data: safeVar, error: safeVarErr } = await sales1.client
+    .from("design_variants")
+    .select("id, retail_price")
+    .eq("shop_id", shop1.shopId)
+    .limit(1);
+  record(
+    "G",
+    "Direct PostgREST SELECT design_variants.id,retail_price works for sales1",
+    safeVarErr === null && Array.isArray(safeVar) && safeVar.length >= 1,
+    safeVarErr ? `err(${safeVarErr.code ?? "?"})=${safeVarErr.message}` : `rows=${safeVar?.length ?? 0}`
+  );
+
+  // G3. Direct PostgREST INSERT into audit_logs as sales1 must fail
+  const { error: auditInsErr } = await sales1.client.from("audit_logs").insert({
+    shop_id: shop1.shopId,
+    branch_id: shop1.branchAId,
+    actor_user_id: shop1.users.sales1.userId,
+    actor_role: "salesperson",
+    action: "forged.audit.entry",
+    entity_type: "test",
+    entity_id: shop1.shopId,
+  });
+  record(
+    "G",
+    "Direct PostgREST INSERT into audit_logs denied for sales1",
+    Boolean(auditInsErr) && (auditInsErr?.code === "42501" || auditInsErr?.message.toLowerCase().includes("row-level security") || auditInsErr?.message.toLowerCase().includes("permission denied")),
+    auditInsErr ? `err(${auditInsErr.code ?? "?"})=${auditInsErr.message}` : "ERROR: audit_logs insert succeeded!"
+  );
+
+  // G4. Direct PostgREST INSERT into design_variants with approval_status='approved' as sales1 must fail
+  let sampleGroupId: string | null = null;
+  if (serviceClient) {
+    const { data: gRow } = await serviceClient
+      .from("dress_groups")
+      .select("id")
+      .eq("shop_id", shop1.shopId)
+      .limit(1)
+      .maybeSingle();
+    sampleGroupId = (gRow?.id as string | undefined) ?? null;
+  }
+  const { error: varInsErr } = await sales1.client.from("design_variants").insert({
+    shop_id: shop1.shopId,
+    group_id: sampleGroupId ?? shop1.shopId,
+    color_label: "FORGED_APPROVED",
+    image_urls: ["https://example.com/forged-test.jpg"],
+    retail_price: 999,
+    approval_status: "approved",
+  });
+  record(
+    "G",
+    "Direct PostgREST INSERT into design_variants (approved) denied for sales1",
+    Boolean(varInsErr) && (varInsErr?.code === "42501" || varInsErr?.message.toLowerCase().includes("row-level security") || varInsErr?.message.toLowerCase().includes("permission denied")),
+    varInsErr ? `err(${varInsErr.code ?? "?"})=${varInsErr.message}` : "ERROR: design_variants insert succeeded!"
+  );
+
+  // G5. PATCH /api/admin/settings as adminFull1 attempting owner-only fields -> 403
+  for (const [field, val] of [
+    ["upi_id", "hack@upi"],
+    ["gstin", "29ABCDE1234F1Z5"],
+    ["billing_mode", "tax_invoice"],
+  ] as const) {
+    const sRes = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", {
+      [field]: val,
+    });
+    record(
+      "G",
+      `PATCH /api/admin/settings blocks adminFull1 editing ${field} (403)`,
+      sRes.status === 403,
+      sRes.status === 403 ? `status=403` : fmtFail(sRes.status, sRes.text)
+    );
+  }
+
+  // G6. Cross-branch PATCH/DELETE /api/admin/members & table-permission as Branch A adminFull1 targeting Branch B sales2 -> 403
+  const cbPatch = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/members", {
+    member_id: shop1.users.sales2.memberId,
+    is_active: false,
+  });
+  record(
+    "G",
+    "Cross-branch PATCH /api/admin/members blocked for Branch A admin (403)",
+    cbPatch.status === 403,
+    cbPatch.status === 403 ? "status=403" : fmtFail(cbPatch.status, cbPatch.text)
+  );
+  const cbDel = await apiReq(adminFull1.cookieHeader, "DELETE", "/api/admin/members", {
+    member_id: shop1.users.sales2.memberId,
+  });
+  record(
+    "G",
+    "Cross-branch DELETE /api/admin/members blocked for Branch A admin (403)",
+    cbDel.status === 403,
+    cbDel.status === 403 ? "status=403" : fmtFail(cbDel.status, cbDel.text)
+  );
+  const cbTablePerm = await apiReq(
+    adminFull1.cookieHeader,
+    "PATCH",
+    `/api/admin/staff/${shop1.users.sales2.memberId}/table-permission`,
+    { product_table_access: "read_only" }
+  );
+  record(
+    "G",
+    "Cross-branch PATCH /api/admin/staff/[id]/table-permission blocked (403)",
+    cbTablePerm.status === 403,
+    cbTablePerm.status === 403 ? "status=403" : fmtFail(cbTablePerm.status, cbTablePerm.text)
+  );
+
+  // G7. bulk-price price-approval governance for adminRestr1 & subscription fail-closed for QA09/QA10
+  if (serviceClient) {
+    const { data: targetVar } = await serviceClient
+      .from("design_variants")
+      .select("id, retail_price, approval_status, approved_by, approved_at, submitted_price, submitted_by")
+      .eq("shop_id", shop1.shopId)
+      .eq("approval_status", "approved")
+      .limit(1)
+      .maybeSingle();
+
+    if (targetVar) {
+      const origRetail = Number(targetVar.retail_price);
+      const bpRes = await apiReq(adminRestr1.cookieHeader, "PATCH", "/api/admin/inventory/bulk-price", {
+        updates: [{ variant_id: targetVar.id, retail_price: origRetail + 777 }],
+        reason: "Suite G governance test",
+      });
+      const { data: afterVar } = await serviceClient
+        .from("design_variants")
+        .select("retail_price, approval_status, submitted_price, approved_by")
+        .eq("id", targetVar.id)
+        .single();
+      const bpJson = bpRes.json as { pending_approval_count?: number } | null;
+      const routedPending =
+        bpRes.status === 200 &&
+        (bpJson?.pending_approval_count ?? 0) === 1 &&
+        afterVar?.approval_status === "pending_approval" &&
+        Number(afterVar?.retail_price) === origRetail &&
+        Number(afterVar?.submitted_price) === origRetail + 777 &&
+        afterVar?.approved_by === null;
+      record(
+        "G",
+        "bulk-price routes restricted admin price edit to pending_approval",
+        routedPending,
+        `status=${bpRes.status}, approval=${afterVar?.approval_status}, liveRetail=${afterVar?.retail_price} (orig=${origRetail}), submitted=${afterVar?.submitted_price}`
+      );
+      // Restore variant back to original state
+      await serviceClient
+        .from("design_variants")
+        .update({
+          retail_price: targetVar.retail_price,
+          approval_status: targetVar.approval_status,
+          approved_by: targetVar.approved_by,
+          approved_at: targetVar.approved_at,
+          submitted_price: targetVar.submitted_price,
+          submitted_by: targetVar.submitted_by,
+        })
+        .eq("id", targetVar.id);
+    }
+
+    const bp9 = await apiReq(owner9.cookieHeader, "POST", "/api/admin/inventory/bulk-price", {
+      name: "Blocked Addon QA09",
+      price: 100,
+    });
+    record(
+      "G",
+      "POST /api/admin/inventory/bulk-price fails closed for QA09 expired (402/403)",
+      bp9.status === 402 || bp9.status === 403,
+      bp9.status === 402 || bp9.status === 403 ? `status=${bp9.status}` : fmtFail(bp9.status, bp9.text)
+    );
+    const bp10 = await apiReq(owner10.cookieHeader, "POST", "/api/admin/inventory/bulk-price", {
+      name: "Blocked Addon QA10",
+      price: 100,
+    });
+    record(
+      "G",
+      "POST /api/admin/inventory/bulk-price fails closed for QA10 locked (402/403)",
+      bp10.status === 402 || bp10.status === 403,
+      bp10.status === 402 || bp10.status === 403 ? `status=${bp10.status}` : fmtFail(bp10.status, bp10.text)
+    );
+  } else {
+    record("G", "service_role client available for Suite G7", false, "SUPABASE_SERVICE_ROLE_KEY missing");
+  }
+
+  // G8. Public QR route ignores corrupted auth cookie -> 200
+  if (shop1.sampleIds.approvedShortToken) {
+    const pubBadCk = await fetch(
+      `${BASE_URL}/api/public/qr/${shop1.sampleIds.approvedShortToken}`,
+      { headers: { Cookie: "sb-test-auth-token=base64-NOTJSON!!!" } }
+    );
+    record(
+      "G",
+      "Public GET /api/public/qr/[token] with corrupted cookie returns 200",
+      pubBadCk.status === 200,
+      `status=${pubBadCk.status}`
+    );
+  }
+
+  // G9. Public receipt masks customer phone & email PII (must run live, zero skips)
+  const receiptToken = shop1.sampleIds.sampleReceiptPublicToken;
+  if (receiptToken) {
+    const rRes = await fetch(`${BASE_URL}/api/public/receipts/${receiptToken}`);
+    const rText = await rRes.text();
+    const leaksFullPhone = rText.replace(/\D/g, "").includes("9840012345");
+    const leaksFullEmail = rText.toLowerCase().includes("customer.pii@qa.varnam.local");
+    const hasMaskedPhone = rText.includes("*") && rText.includes("2345");
+    const hasMaskedEmail = !rText.includes("customer.pii@");
+    record(
+      "G",
+      "Public GET /api/public/receipts/[token] masks customer phone & email PII",
+      rRes.status === 200 && !leaksFullPhone && !leaksFullEmail && hasMaskedPhone && hasMaskedEmail,
+      `status=${rRes.status}, leakedPhone=${leaksFullPhone}, leakedEmail=${leaksFullEmail}, maskedPhone=${hasMaskedPhone}`
+    );
+  } else {
+    record(
+      "G",
+      "Public GET /api/public/receipts/[token] masks customer phone & email PII",
+      false,
+      "MISSING FIXTURE: sampleReceiptPublicToken not found in manifest"
+    );
+  }
+
+  // G10. Direct PostgREST UPDATE shops.upi_id as adminFull1 blocked (030_drop_remaining_legacy_rls.sql)
+  const { data: upiData, error: upiErr } = await adminFull1.client
+    .from("shops")
+    .update({ upi_id: "attacker@upi" })
+    .eq("id", shop1.shopId)
+    .select("id, upi_id");
+  const upiBlocked = Boolean(upiErr) || (Array.isArray(upiData) && upiData.length === 0);
+  record(
+    "G",
+    "Direct PostgREST UPDATE shops.upi_id denied for adminFull1",
+    upiBlocked,
+    upiErr ? `err(${upiErr.code ?? "?"})=${upiErr.message}` : `rows=${upiData?.length ?? 0}`
+  );
+
+  // G11. Direct PostgREST INSERT/UPDATE on invoices & qr_tags as sales1 blocked (42501)
+  const { error: invInsErr } = await sales1.client.from("invoices").insert({
+    shop_id: shop1.shopId,
+    invoice_number: "FORGED-INV-001",
+    invoice_type: "simple_receipt",
+    subtotal: 1,
+    discount_amount: 0,
+    tax_amount: 0,
+    grand_total: 1,
+    status: "completed",
+  });
+  record(
+    "G",
+    "Direct PostgREST INSERT into invoices denied for sales1 (42501)",
+    Boolean(invInsErr) && invInsErr?.code === "42501",
+    invInsErr ? `err(${invInsErr.code ?? "?"})=${invInsErr.message}` : "ERROR: invoices insert succeeded!"
+  );
+
+  const { error: invUpdErr } = await sales1.client
+    .from("invoices")
+    .update({ status: "voided" })
+    .eq("shop_id", shop1.shopId);
+  record(
+    "G",
+    "Direct PostgREST UPDATE on invoices denied for sales1 (42501)",
+    Boolean(invUpdErr) && invUpdErr?.code === "42501",
+    invUpdErr ? `err(${invUpdErr.code ?? "?"})=${invUpdErr.message}` : "ERROR: invoices update succeeded!"
+  );
+
+  const { error: qrInsErr } = await sales1.client.from("qr_tags").insert({
+    shop_id: shop1.shopId,
+    seq_number: 99999,
+    tag_code: "FORGED-99999",
+    display_code: "FORGED-99999",
+    short_token: "FRG999",
+    batch_no: 99,
+    status: "available",
+  });
+  record(
+    "G",
+    "Direct PostgREST INSERT into qr_tags denied for sales1 (42501)",
+    Boolean(qrInsErr) && qrInsErr?.code === "42501",
+    qrInsErr ? `err(${qrInsErr.code ?? "?"})=${qrInsErr.message}` : "ERROR: qr_tags insert succeeded!"
+  );
+
+  const { error: qrUpdErr } = await sales1.client
+    .from("qr_tags")
+    .update({ status: "retired" })
+    .eq("shop_id", shop1.shopId);
+  record(
+    "G",
+    "Direct PostgREST UPDATE on qr_tags denied for sales1 (42501)",
+    Boolean(qrUpdErr) && qrUpdErr?.code === "42501",
+    qrUpdErr ? `err(${qrUpdErr.code ?? "?"})=${qrUpdErr.message}` : "ERROR: qr_tags update succeeded!"
+  );
+
+  // G12. Security headers on GET /login
+  const loginRes = await fetch(`${BASE_URL}/login`);
+  const xfo = loginRes.headers.get("x-frame-options");
+  const xcto = loginRes.headers.get("x-content-type-options");
+  const rp = loginRes.headers.get("referrer-policy");
+  const csp = loginRes.headers.get("content-security-policy");
+  const headersOk =
+    loginRes.status === 200 &&
+    xfo?.toUpperCase() === "DENY" &&
+    xcto?.toLowerCase() === "nosniff" &&
+    Boolean(rp && rp.length > 0) &&
+    Boolean(csp && csp.includes("frame-ancestors"));
+  record(
+    "G",
+    "Security headers present on GET /login",
+    headersOk,
+    `status=${loginRes.status}, XFO=${xfo}, XCTO=${xcto}, RP=${rp}, CSP=${csp}`
+  );
 
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;

@@ -33,6 +33,7 @@ interface StaffMemberRow {
   branch_id: string;
   user_id: string;
   role: StaffRole;
+  custom_role_label?: string | null;
   staff_code?: string | null;
   product_table_access?: "off" | "read_only" | "read_write";
   date_of_joining?: string | null;
@@ -113,6 +114,38 @@ function StaffManagementInner() {
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [provisionOpen, setProvisionOpen] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const customRoles = Array.from(
+    new Set(
+      members
+        .map((m) => m.custom_role_label?.trim())
+        .filter((r): r is string => Boolean(r))
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const filteredMembers = members.filter((m) => {
+    if (roleFilter !== "all") {
+      if (roleFilter.startsWith("custom:")) {
+        const targetLabel = roleFilter.slice(7).toLowerCase();
+        if ((m.custom_role_label || "").trim().toLowerCase() !== targetLabel) return false;
+      } else if (m.role !== roleFilter) {
+        return false;
+      }
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      const hit =
+        m.name.toLowerCase().includes(q) ||
+        (m.email || "").toLowerCase().includes(q) ||
+        (m.staff_code || "").toLowerCase().includes(q) ||
+        (m.custom_role_label || "").toLowerCase().includes(q) ||
+        getRoleDisplayLabel(m.role).toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
 
   const allowedNewRoles = STAFF_ROLES.filter((r) => canManageTargetRole(actorRole, r));
 
@@ -372,6 +405,8 @@ function StaffManagementInner() {
         <PermissionLogsTable
           key={permTargetUserId || "all"}
           initialTargetUserId={permTargetUserId}
+          editableMembers={members}
+          onPermissionChanged={() => void loadMembers()}
         />
       )}
 
@@ -417,6 +452,45 @@ function StaffManagementInner() {
 
       {tab === "directory" && (
         <>
+          {/* Role & Search Filter Bar */}
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--line)] bg-white p-3 text-xs">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, email, code, or role..."
+              className="min-h-[38px] flex-1 min-w-[180px] rounded-xl border border-[var(--line)] px-3 outline-none focus:border-[var(--accent)]"
+            />
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="min-h-[38px] rounded-xl border border-[var(--line)] bg-white px-3 font-medium"
+            >
+              <option value="all">All Roles ({members.length})</option>
+              <option value="owner">Owner</option>
+              <option value="admin">Admin</option>
+              <option value="billing_manager">Cash Manager</option>
+              <option value="salesperson">Salesperson</option>
+              {customRoles.map((cr) => (
+                <option key={cr} value={`custom:${cr}`}>
+                  {cr} (Custom)
+                </option>
+              ))}
+            </select>
+            {roleFilter !== "all" || searchQuery.trim() ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setRoleFilter("all");
+                  setSearchQuery("");
+                }}
+                className="min-h-[38px] rounded-xl border border-[var(--line)] px-3 font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+
           {/* Staff List (Use '+ Add Staff Member' above to provision securely) */}
           <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
             {loading ? (
@@ -424,9 +498,9 @@ function StaffManagementInner() {
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Loading staff directory...
               </div>
-            ) : members.length === 0 ? (
+            ) : filteredMembers.length === 0 ? (
               <div className="py-12 text-center text-xs text-[var(--muted)]">
-                No staff members found.
+                No staff members match this filter.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -440,7 +514,7 @@ function StaffManagementInner() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--line)]">
-                    {members.map((m) => {
+                    {filteredMembers.map((m) => {
                       const canManageRow = canManageTargetRole(actorRole, m.role);
                       return (
                         <tr key={m.id} className={!m.is_active ? "opacity-60" : undefined}>
@@ -459,26 +533,33 @@ function StaffManagementInner() {
                             </p>
                           </td>
                           <td className="px-4 py-3">
-                            {canManageRow ? (
-                              <select
-                                value={m.role}
-                                onChange={(e) =>
-                                  void handleUpdate(m, { role: e.target.value as StaffRole })
-                                }
-                                className="rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs font-medium"
-                              >
-                                {allowedNewRoles.map((r) => (
-                                  <option key={r} value={r}>
-                                    {getRoleDisplayLabel(r)}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
-                                <ShieldCheck className="h-3 w-3" />
-                                {getRoleDisplayLabel(m.role)}
-                              </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {canManageRow ? (
+                                <select
+                                  value={m.role}
+                                  onChange={(e) =>
+                                    void handleUpdate(m, { role: e.target.value as StaffRole })
+                                  }
+                                  className="rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-xs font-medium"
+                                >
+                                  {allowedNewRoles.map((r) => (
+                                    <option key={r} value={r}>
+                                      {getRoleDisplayLabel(r)}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {getRoleDisplayLabel(m.role)}
+                                </span>
+                              )}
+                              {m.custom_role_label && (
+                                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                  {m.custom_role_label}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             <span

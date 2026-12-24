@@ -26,7 +26,7 @@ export async function GET(req: Request) {
 
   const { data: boundItems } = await auth.supabase
     .from("dress_items")
-    .select("id, size_code, status, active_qr_tag_id, variant_id, design_variants(color_label, dress_groups(group_code))")
+    .select("id, size_code, status, active_qr_tag_id, variant_id, design_variants(color_label, dress_groups!group_id(group_code))")
     .eq("shop_id", auth.ctx.shopId)
     .not("active_qr_tag_id", "is", null);
 

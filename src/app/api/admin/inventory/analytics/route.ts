@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     admin
       .from("design_variants")
       .select(
-        "id, group_id, color_label, image_urls, retail_price, cost_price, hsn_code, tax_rate, is_archived, dress_groups(group_code, title), dress_items(id, status, size_code, shelf_note)"
+        "id, group_id, color_label, image_urls, retail_price, cost_price, hsn_code, tax_rate, is_archived, dress_groups!group_id(group_code, title), dress_items(id, status, size_code, shelf_note)"
       )
       .eq("shop_id", access.shopId)
       .order("created_at", { ascending: false })

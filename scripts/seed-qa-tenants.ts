@@ -78,7 +78,8 @@ async function ensureUser(email: string, fullName: string, mustChangePassword: b
     email,
     password: QA_PASSWORD,
     email_confirm: true,
-    user_metadata: { full_name: fullName, must_change_password: mustChangePassword },
+    user_metadata: { full_name: fullName },
+    app_metadata: { must_change_password: mustChangePassword },
   });
   if (!error && created?.user) return created.user.id;
 
@@ -89,7 +90,8 @@ async function ensureUser(email: string, fullName: string, mustChangePassword: b
     if (found) {
       await admin.auth.admin.updateUserById(found.id, {
         password: QA_PASSWORD,
-        user_metadata: { full_name: fullName, must_change_password: mustChangePassword },
+        user_metadata: { full_name: fullName },
+        app_metadata: { must_change_password: mustChangePassword },
       });
       return found.id;
     }
@@ -128,6 +130,7 @@ interface ManifestShop {
     vaultOwnerOnlyFolderId?: string;
     vaultOwnerOnlyFileId?: string;
     departmentId?: string;
+    sampleReceiptPublicToken?: string;
   };
 }
 
@@ -639,6 +642,43 @@ async function seed() {
             created_by: manifestUsers.owner1.userId,
           });
         }
+      }
+    }
+
+    // 8. Sample invoice fixture with customer_phone + customer_email + public_token (for Suite G9 PII masking test)
+    const sampleInvNo = `REC-${spec.shopCode}-00001`;
+    const { data: existingInv } = await admin
+      .from("invoices")
+      .select("id, public_token, customer_phone, customer_email")
+      .eq("shop_id", shopId)
+      .eq("invoice_number", sampleInvNo)
+      .maybeSingle();
+    if (existingInv?.public_token) {
+      sampleIds.sampleReceiptPublicToken = existingInv.public_token as string;
+    } else {
+      const { data: insInv } = await admin
+        .from("invoices")
+        .insert({
+          shop_id: shopId,
+          branch_id: branchAId,
+          invoice_number: sampleInvNo,
+          transaction_id: `${spec.shopCode}-TXN-0001`,
+          invoice_type: "simple_receipt",
+          customer_name: "QA Test Customer",
+          customer_phone: "9840012345",
+          customer_email: "customer.pii@qa.varnam.local",
+          subtotal: 1500,
+          discount_amount: 0,
+          tax_amount: 0,
+          grand_total: 1500,
+          status: "completed",
+          payment_mode: "cash",
+          created_by: manifestUsers.owner1.userId,
+        })
+        .select("id, public_token")
+        .single();
+      if (insInv?.public_token) {
+        sampleIds.sampleReceiptPublicToken = insInv.public_token as string;
       }
     }
 

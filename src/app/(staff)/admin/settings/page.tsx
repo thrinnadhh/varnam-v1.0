@@ -200,9 +200,6 @@ function AdminSettingsInner() {
           phone: phone || null,
           address: address || null,
           logo_url: logoUrl || null,
-          upi_id: upiId || null,
-          gstin: gstin || null,
-          billing_mode: billingMode,
           show_public_prices: showPublicPrices,
           is_tax_inclusive: isTaxInclusive,
           auto_unclip_on_checkout: autoUnclipOnCheckout,
@@ -214,6 +211,9 @@ function AdminSettingsInner() {
           alert_prefs: alertPrefs,
           ...(isOwner
             ? {
+                upi_id: upiId || null,
+                gstin: gstin || null,
+                billing_mode: billingMode,
                 max_discount_pct: discountNum,
                 discount_pin_required: discountPinRequired,
                 require_price_approval: requirePriceApproval,
@@ -337,19 +337,45 @@ function AdminSettingsInner() {
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="font-semibold">Billing Mode</label>
-                  <select value={billingMode} onChange={(e) => setBillingMode(e.target.value as BillingMode)} className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3">
+                  <label className="font-semibold">
+                    Billing Mode
+                    {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                  </label>
+                  <select
+                    disabled={!isOwner}
+                    value={billingMode}
+                    onChange={(e) => setBillingMode(e.target.value as BillingMode)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 disabled:bg-neutral-100 disabled:opacity-70"
+                  >
                     <option value="simple_receipt">Simple Receipt</option>
                     <option value="tax_invoice">GST Tax Invoice</option>
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold">GSTIN (15 chars)</label>
-                  <input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="36ABCDE1234F1Z5" className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono" />
+                  <label className="font-semibold">
+                    GSTIN (15 chars)
+                    {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                  </label>
+                  <input
+                    disabled={!isOwner}
+                    value={gstin}
+                    onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                    placeholder="36ABCDE1234F1Z5"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
+                  />
                 </div>
                 <div>
-                  <label className="font-semibold">UPI ID</label>
-                  <input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="varnam@okicici" className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono" />
+                  <label className="font-semibold">
+                    UPI ID
+                    {!isOwner && <span className="ml-1.5 text-[10px] font-medium text-[#78716C]">(Owner only)</span>}
+                  </label>
+                  <input
+                    disabled={!isOwner}
+                    value={upiId}
+                    onChange={(e) => setUpiId(e.target.value)}
+                    placeholder="varnam@okicici"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
+                  />
                 </div>
               </div>
 

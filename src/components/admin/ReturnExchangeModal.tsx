@@ -39,7 +39,10 @@ export function ReturnExchangeModal({
         method: "POST",
         body: JSON.stringify({
           invoice_item_id: invoiceItemId,
-          new_qr_tag_id: newTagId,
+          refund_method: "cash",
+          qr_tag_condition: newTagId ? "lost_or_torn" : "intact_reattached",
+          lookup_method: "transaction_id",
+          ...(newTagId ? { new_qr_tag_id: newTagId } : {}),
         }),
       });
       pushToast("Item returned & stock restored");

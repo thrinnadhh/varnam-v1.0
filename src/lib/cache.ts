@@ -1,5 +1,5 @@
 import type { CacheInvalidationTarget } from "@/types/database";
-import { safeDel, safeGet, safeGetTtl, safeIncrWithTtl } from "@/lib/redis";
+import { getRedis, safeDel, safeGetTtl, safeIncrWithTtl } from "@/lib/redis";
 
 const PREFIX = (process.env.REDIS_KEY_PREFIX?.trim() || "btq").replace(/:+$/, "");
 
@@ -85,12 +85,41 @@ export async function invalidateInventoryCache(target: CacheInvalidationTarget):
   await safeDel(...keys);
 }
 
+const PIN_REDIS_TIMEOUT_MS = 600;
+
+async function pinRedisGetWithTimeout<T>(key: string): Promise<{ ok: true; value: T | null } | { ok: false }> {
+  const redis = getRedis();
+  if (!redis) return { ok: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const value = await Promise.race([
+      redis.get<T>(key),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Redis timeout: GET ${key}`)), PIN_REDIS_TIMEOUT_MS);
+      }),
+    ]);
+    return { ok: true, value };
+  } catch (err) {
+    console.warn(`[redis] fail-closed on PIN lockout GET ${key}:`, err instanceof Error ? err.message : err);
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function checkPinLockout(
   shopId: string,
   userId: string
 ): Promise<{ locked: boolean; retryAfterSec: number; attempts: number }> {
   const key = cacheKeys.pinFail(shopId, userId);
-  const attempts = (await safeGet<number>(key)) ?? 0;
+  const res = await pinRedisGetWithTimeout<number>(key);
+
+  if (!res.ok) {
+    // Fail closed so 4-digit PINs cannot be brute-forced during Redis outages
+    return { locked: true, retryAfterSec: TTL.PIN_LOCKOUT, attempts: MAX_PIN_ATTEMPTS };
+  }
+
+  const attempts = res.value ?? 0;
 
   if (attempts >= MAX_PIN_ATTEMPTS) {
     const ttl = await safeGetTtl(key);
@@ -104,8 +133,11 @@ export async function recordPinFailure(
   userId: string
 ): Promise<{ attempts: number; locked: boolean }> {
   const count = await safeIncrWithTtl(cacheKeys.pinFail(shopId, userId), TTL.PIN_LOCKOUT);
-  const attempts = count ?? 0;
-  return { attempts, locked: attempts >= MAX_PIN_ATTEMPTS };
+  if (count === null) {
+    // Fail closed when Redis is unavailable or times out
+    return { attempts: MAX_PIN_ATTEMPTS, locked: true };
+  }
+  return { attempts: count, locked: count >= MAX_PIN_ATTEMPTS };
 }
 
 export async function clearPinFailures(shopId: string, userId: string): Promise<void> {

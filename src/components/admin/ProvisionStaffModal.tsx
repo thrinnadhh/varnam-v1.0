@@ -36,7 +36,11 @@ export function ProvisionStaffModal({
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"admin" | "billing_manager" | "salesperson">("salesperson");
+  const [roleChoice, setRoleChoice] = useState<"admin" | "billing_manager" | "salesperson" | "other">("salesperson");
+  const [accessRole, setAccessRole] = useState<"admin" | "billing_manager" | "salesperson">("salesperson");
+  const [customRoleLabel, setCustomRoleLabel] = useState("");
+  const effectiveRole: "admin" | "billing_manager" | "salesperson" =
+    roleChoice === "other" ? accessRole : roleChoice;
   const [tableAccess, setTableAccess] = useState<"off" | "read_only" | "read_write">("read_only");
   const [dateOfJoining, setDateOfJoining] = useState(() => new Date().toISOString().slice(0, 10));
   const [phone, setPhone] = useState("");
@@ -49,6 +53,7 @@ export function ProvisionStaffModal({
     name: string;
     email: string;
     role: string;
+    custom_role_label?: string | null;
     staff_code: string;
     tempPassword: string;
   } | null>(null);
@@ -56,6 +61,10 @@ export function ProvisionStaffModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (roleChoice === "other" && !customRoleLabel.trim()) {
+      setError("Please enter a custom role name (e.g. Master Tailor, Stylist, Helper).");
+      return;
+    }
     if (defaultPassword.length < 8) {
       setError("Default temporary password must be at least 8 characters.");
       return;
@@ -68,7 +77,8 @@ export function ProvisionStaffModal({
         body: JSON.stringify({
           full_name: fullName.trim(),
           email: email.trim(),
-          role,
+          role: effectiveRole,
+          custom_role_label: roleChoice === "other" ? customRoleLabel.trim() : null,
           product_table_access: tableAccess,
           date_of_joining: dateOfJoining || null,
           phone: phone.trim() || null,
@@ -77,7 +87,7 @@ export function ProvisionStaffModal({
       });
       const json = (await res.json()) as {
         error?: string | { message?: string };
-        member?: { name: string; email: string; role: string; staff_code: string };
+        member?: { name: string; email: string; role: string; custom_role_label?: string | null; staff_code: string };
       };
       if (!res.ok || !json.member) {
         const msg =
@@ -91,6 +101,7 @@ export function ProvisionStaffModal({
         name: json.member.name,
         email: json.member.email,
         role: json.member.role,
+        custom_role_label: json.member.custom_role_label ?? null,
         staff_code: json.member.staff_code,
         tempPassword: defaultPassword,
       });
@@ -159,7 +170,9 @@ export function ProvisionStaffModal({
               </p>
               <p>
                 <span className="text-[#78716C]">Role:</span>{" "}
-                {getRoleDisplayLabel(created.role as StaffRole)}
+                {created.custom_role_label
+                  ? `${created.custom_role_label} (${getRoleDisplayLabel(created.role as StaffRole)})`
+                  : getRoleDisplayLabel(created.role as StaffRole)}
               </p>
               <p>
                 <span className="text-[#78716C]">Email:</span> {created.email}
@@ -225,8 +238,8 @@ export function ProvisionStaffModal({
               <label className="block space-y-1">
                 <span className="font-semibold text-[#1C1917]">Role</span>
                 <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as typeof role)}
+                  value={roleChoice}
+                  onChange={(e) => setRoleChoice(e.target.value as typeof roleChoice)}
                   className="min-h-[42px] w-full rounded-xl border border-[#E6DDD0] bg-white px-3"
                 >
                   {allowedRoles.map((r) => (
@@ -234,6 +247,7 @@ export function ProvisionStaffModal({
                       {getRoleDisplayLabel(r)}
                     </option>
                   ))}
+                  <option value="other">Other (Create Custom Role)</option>
                 </select>
               </label>
 
@@ -250,6 +264,37 @@ export function ProvisionStaffModal({
                 </select>
               </label>
             </div>
+
+            {roleChoice === "other" && (
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#1C1917]">Custom Role Name</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={customRoleLabel}
+                    onChange={(e) => setCustomRoleLabel(e.target.value)}
+                    placeholder="e.g. Master Tailor, Stylist"
+                    className="min-h-[40px] w-full rounded-xl border border-amber-300 bg-white px-3 outline-none focus:border-[#B45309]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#1C1917]">Access Level</span>
+                  <select
+                    value={accessRole}
+                    onChange={(e) => setAccessRole(e.target.value as typeof accessRole)}
+                    className="min-h-[40px] w-full rounded-xl border border-amber-300 bg-white px-3"
+                  >
+                    {allowedRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {getRoleDisplayLabel(r)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block space-y-1">

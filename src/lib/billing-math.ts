@@ -98,11 +98,13 @@ export function computeCheckoutTotals(params: {
 
     const afterBillDisc = round2(line.netBeforeBill - share);
     let taxAmount = 0;
+    let taxableValue = afterBillDisc;
     let lineTotal = afterBillDisc;
 
     if (billingMode === "tax_invoice" && line.taxRate > 0) {
       if (isTaxInclusive) {
         taxAmount = round2((afterBillDisc * line.taxRate) / (100 + line.taxRate));
+        taxableValue = round2(afterBillDisc - taxAmount);
         lineTotal = afterBillDisc;
       } else {
         taxAmount = round2((afterBillDisc * line.taxRate) / 100);
@@ -122,7 +124,7 @@ export function computeCheckoutTotals(params: {
       tax_rate: line.taxRate,
       gross: line.gross,
       total_discount: round2(line.discount_amount + share),
-      taxable_value: afterBillDisc,
+      taxable_value: taxableValue,
       tax_amount: taxAmount,
       line_total: lineTotal,
     };

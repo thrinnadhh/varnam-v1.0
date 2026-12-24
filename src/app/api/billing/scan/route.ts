@@ -54,7 +54,7 @@ export async function GET(req: Request) {
   const { data: item } = await admin
     .from("dress_items")
     .select(
-      "id, variant_id, size_code, shelf_note, status, design_variants(id, color_label, fabric_override, retail_price, tax_rate, hsn_code, image_urls, approval_status, approved_at, dress_groups(title, fabric_note))"
+      "id, variant_id, size_code, shelf_note, status, design_variants(id, color_label, fabric_override, retail_price, tax_rate, hsn_code, image_urls, approval_status, approved_at, dress_groups!group_id(title, fabric_note))"
     )
     .eq("shop_id", access.shopId)
     .eq("active_qr_tag_id", tag.id)

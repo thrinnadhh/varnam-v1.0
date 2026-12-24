@@ -7,6 +7,7 @@ import { RapidPairWorkflow } from "@/components/intake/RapidPairWorkflow";
 import { BulkPhotoQueue } from "@/components/intake/BulkPhotoQueue";
 import { DressTaggingTable } from "@/components/intake/DressTaggingTable";
 import { CsvImportWizard } from "@/components/intake/CsvImportWizard";
+import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import type { DressGroupWithCounts } from "@/types/database";
 
@@ -114,8 +115,10 @@ function LiveIntakeContent() {
 
 export default function IntakePage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-[var(--muted)]">Loading intake...</div>}>
-      <LiveIntakeContent />
-    </Suspense>
+    <RouteGuard requiredPermission="inventory:intake">
+      <Suspense fallback={<div className="p-6 text-sm text-[var(--muted)]">Loading intake...</div>}>
+        <LiveIntakeContent />
+      </Suspense>
+    </RouteGuard>
   );
 }

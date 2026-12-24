@@ -24,6 +24,7 @@ import { useToast } from "@/components/layout/ToastProvider";
 import { CashflowPanel } from "@/components/billing/CashflowPanel";
 import { ReturnsBillsPanel } from "@/components/billing/ReturnsBillsPanel";
 import { PostBillUnclipModal } from "@/components/billing/PostBillUnclipModal";
+import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { useStaffSession } from "@/hooks/useStaffSession";
 
 interface CartLine {
@@ -49,7 +50,7 @@ interface PendingTag {
 type CounterTab = "desk" | "cashflow" | "returns" | "unclips";
 type PayMode = "upi" | "cash" | "upi_cash";
 
-export default function BillingPage() {
+function BillingPageContent() {
   const { pushToast } = useToast();
   const { user } = useStaffSession();
   const scanInputRef = useRef<HTMLInputElement>(null);
@@ -1116,5 +1117,13 @@ export default function BillingPage() {
         />
       )}
     </div>
+  );
+}
+
+export default function BillingPage() {
+  return (
+    <RouteGuard requiredPermission="billing:checkout">
+      <BillingPageContent />
+    </RouteGuard>
   );
 }

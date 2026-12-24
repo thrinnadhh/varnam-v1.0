@@ -50,6 +50,46 @@ export function canRoleViewCostByPolicy(role: StaffRole, policy: ShopPolicy): bo
   return false;
 }
 
+const SENSITIVE_AUDIT_KEYS = new Set([
+  "staff_pin_hash",
+  "new_staff_pin",
+  "staff_pin",
+  "pin",
+  "password",
+  "temp_password",
+  "default_password",
+  "token",
+  "access_token",
+  "refresh_token",
+  "secret",
+  "authorization",
+  "service_role_key",
+  "api_key",
+  "cost_price",
+  "wholesale_price",
+  "purchase_price",
+  "supplier_cost",
+  "supplier_name",
+  "margin",
+  "margin_pct",
+  "margin_amount",
+  "profit",
+]);
+
+function scrubSensitiveAuditValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map(scrubSensitiveAuditValue);
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_AUDIT_KEYS.has(k.toLowerCase())) continue;
+      out[k] = scrubSensitiveAuditValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 export async function writeAuditLog(entry: {
   shopId: string;
   branchId?: string | null;
@@ -72,8 +112,8 @@ export async function writeAuditLog(entry: {
       action: entry.action,
       entity_type: entry.entityType,
       entity_id: entry.entityId ?? null,
-      before_json: entry.beforeJson ?? null,
-      after_json: entry.afterJson ?? null,
+      before_json: entry.beforeJson !== undefined ? scrubSensitiveAuditValue(entry.beforeJson) : null,
+      after_json: entry.afterJson !== undefined ? scrubSensitiveAuditValue(entry.afterJson) : null,
       reason: entry.reason ?? null,
     });
   } catch (err) {

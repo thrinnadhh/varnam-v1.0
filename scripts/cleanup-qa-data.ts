@@ -66,20 +66,52 @@ async function cleanup() {
     }
   }
 
-  // 2. Delete all @qa.varnam.local Auth users
-  let deletedUsers = 0;
-  for (let page = 1; page <= 20; page++) {
-    const { data: list } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+  // 2. Delete all @qa.varnam.local Auth users (collect all IDs first to avoid pagination offset drift)
+  const usersToDelete: Array<{ id: string; email: string }> = [];
+  const perPage = 200;
+  for (let page = 1; ; page++) {
+    const { data: list, error: listErr } = await admin.auth.admin.listUsers({ page, perPage });
+    if (listErr) throw listErr;
     const users = list?.users ?? [];
     for (const u of users) {
-      if (u.email?.toLowerCase().endsWith(".qa.varnam.local") || u.email?.toLowerCase().endsWith("@qa.varnam.local")) {
-        const { error } = await admin.auth.admin.deleteUser(u.id);
-        if (!error) deletedUsers++;
+      const email = u.email?.toLowerCase() ?? "";
+      if (email.endsWith(".qa.varnam.local") || email.endsWith("@qa.varnam.local")) {
+        usersToDelete.push({ id: u.id, email });
       }
     }
-    if (users.length < 200) break;
+    if (users.length < perPage) break;
   }
-  console.log(`Deleted ${deletedUsers} @qa.varnam.local auth user(s).`);
+
+  let deletedUsers = 0;
+  for (const u of usersToDelete) {
+    const { error } = await admin.auth.admin.deleteUser(u.id);
+    if (!error) {
+      deletedUsers++;
+    } else {
+      console.warn(`FAIL delete auth user ${u.email} (${u.id}): ${error.message}`);
+    }
+  }
+  console.log(`Deleted ${deletedUsers} of ${usersToDelete.length} @qa.varnam.local auth user(s).`);
+
+  // Verify 0 matching @qa.varnam.local auth users remain
+  let remainingUsers = 0;
+  for (let page = 1; ; page++) {
+    const { data: list, error: listErr } = await admin.auth.admin.listUsers({ page, perPage });
+    if (listErr) throw listErr;
+    const users = list?.users ?? [];
+    for (const u of users) {
+      const email = u.email?.toLowerCase() ?? "";
+      if (email.endsWith(".qa.varnam.local") || email.endsWith("@qa.varnam.local")) {
+        remainingUsers++;
+      }
+    }
+    if (users.length < perPage) break;
+  }
+  if (remainingUsers > 0) {
+    console.warn(`WARNING: ${remainingUsers} @qa.varnam.local auth user(s) still remain after cleanup.`);
+  } else {
+    console.log("Verified: 0 @qa.varnam.local auth users remain.");
+  }
 
   // 3. Remove manifest
   const manifestPath = path.join(process.cwd(), "tmp", "qa-seed-manifest.json");

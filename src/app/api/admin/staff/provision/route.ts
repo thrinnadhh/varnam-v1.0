@@ -10,6 +10,7 @@ const provisionSchema = z.object({
   full_name: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
   role: z.enum(["admin", "billing_manager", "salesperson"]),
+  custom_role_label: z.string().trim().max(60).optional().nullable(),
   branch_id: z.string().uuid().optional().nullable(),
   default_password: z.string().min(8, "Default password must be at least 8 characters").max(128),
   product_table_access: z.enum(["off", "read_only", "read_write"]).default("read_only"),
@@ -77,6 +78,8 @@ export async function POST(req: Request) {
     email_confirm: true,
     user_metadata: {
       full_name: input.full_name,
+    },
+    app_metadata: {
       must_change_password: true,
     },
   });
@@ -110,6 +113,7 @@ export async function POST(req: Request) {
       branch_id: targetBranchId,
       user_id: targetUserId,
       role: input.role,
+      custom_role_label: input.custom_role_label?.trim() || null,
       display_name: input.full_name,
       staff_code: staffCode,
       product_table_access: input.product_table_access,
@@ -121,7 +125,7 @@ export async function POST(req: Request) {
       recruited_by: access.user.id,
       is_active: isOwner,
     })
-    .select("id, user_id, role, staff_code, display_name, product_table_access, must_change_password, recruitment_status, is_active, date_of_joining")
+    .select("id, user_id, role, custom_role_label, staff_code, display_name, product_table_access, must_change_password, recruitment_status, is_active, date_of_joining")
     .single();
 
   if (memErr || !member) {

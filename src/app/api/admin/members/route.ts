@@ -23,6 +23,7 @@ const patchMemberSchema = z.object({
   shop_id: z.string().uuid().optional(),
   member_id: z.string().uuid(),
   role: roleEnum.optional(),
+  custom_role_label: z.string().trim().max(60).optional().nullable(),
   branch_id: z.string().uuid().optional(),
   is_active: z.boolean().optional(),
   action: z.enum(["clear_pin_lock"]).optional(),
@@ -40,7 +41,7 @@ export async function GET(req: Request) {
   const { access } = guard;
   let query = access.supabase
     .from("shop_members")
-    .select("id, shop_id, branch_id, user_id, role, staff_code, display_name, product_table_access, recruitment_status, date_of_joining, phone, can_update_bills, can_approve_prices, can_update_permissions, is_active, created_at")
+    .select("id, shop_id, branch_id, user_id, role, custom_role_label, staff_code, display_name, product_table_access, recruitment_status, date_of_joining, phone, can_update_bills, can_approve_prices, can_update_permissions, is_active, created_at")
     .eq("shop_id", access.shopId)
     .order("created_at", { ascending: true });
 
@@ -215,13 +216,24 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Member not found" }, { status: 404 });
   }
 
+  const existingBranchId = (existing.branch_id as string | null) ?? access.shopId;
+  if (access.role === "admin" && existingBranchId !== access.branchId) {
+    return NextResponse.json(
+      { error: "Forbidden: Admins can only manage staff in their assigned branch." },
+      { status: 403 }
+    );
+  }
+
   if (
     access.role !== "owner" &&
-    parsed.data.is_active === true &&
-    existing.recruitment_status === "pending_owner_approval"
+    (existing.recruitment_status === "pending_owner_approval" ||
+      existing.recruitment_status === "rejected")
   ) {
     return NextResponse.json(
-      { error: "Forbidden: Only Shop Owner can approve and activate a pending recruit." },
+      {
+        error:
+          "Forbidden: Only Shop Owner can modify or reactivate pending or rejected staff accounts.",
+      },
       { status: 403 }
     );
   }
@@ -272,6 +284,16 @@ export async function PATCH(req: Request) {
   if (error) {
     const mapped = mapRpcErrorToHttpStatus(error.message);
     return NextResponse.json({ error: mapped.error }, { status: mapped.status });
+  }
+
+  // Persist optional custom_role_label via service_role (shop_members has RLS write lockdown)
+  if (parsed.data.custom_role_label !== undefined) {
+    const adminClient = createAdminSupabaseClient();
+    await adminClient
+      .from("shop_members")
+      .update({ custom_role_label: parsed.data.custom_role_label?.trim() || null })
+      .eq("id", parsed.data.member_id)
+      .eq("shop_id", access.shopId);
   }
 
   // Instant Redis RBAC cache eviction on role/branch/active change + audit logs
@@ -337,13 +359,32 @@ export async function DELETE(req: Request) {
   const { access } = guard;
   const { data: existing } = await access.supabase
     .from("shop_members")
-    .select("id, user_id, role")
+    .select("id, user_id, role, branch_id, recruitment_status")
     .eq("id", parsed.data.member_id)
     .eq("shop_id", access.shopId)
     .maybeSingle();
 
   if (!existing) {
     return NextResponse.json({ error: "Member not found" }, { status: 404 });
+  }
+
+  const existingBranchId = (existing.branch_id as string | null) ?? access.shopId;
+  if (access.role === "admin" && existingBranchId !== access.branchId) {
+    return NextResponse.json(
+      { error: "Forbidden: Admins can only remove staff in their assigned branch." },
+      { status: 403 }
+    );
+  }
+
+  if (
+    access.role !== "owner" &&
+    (existing.recruitment_status === "pending_owner_approval" ||
+      existing.recruitment_status === "rejected")
+  ) {
+    return NextResponse.json(
+      { error: "Forbidden: Only Shop Owner can manage pending or rejected staff accounts." },
+      { status: 403 }
+    );
   }
 
   if (!canManageTargetRole(access.role, existing.role as Parameters<typeof canManageTargetRole>[1])) {
