@@ -1,5 +1,6 @@
 import { RoleShell } from "@/components/layout/RoleShell";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
+import { AppLockProvider } from "@/components/auth/AppLockProvider";
 
 export default function StaffLayout({
   children,
@@ -8,7 +9,9 @@ export default function StaffLayout({
 }) {
   return (
     <ThemeProvider>
-      <RoleShell>{children}</RoleShell>
+      <AppLockProvider>
+        <RoleShell>{children}</RoleShell>
+      </AppLockProvider>
     </ThemeProvider>
   );
 }

@@ -189,7 +189,10 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const body = await req.json();
+  const preGuard = await requireStaffAccess(req, ["staff:manage_branch", "staff:manage_admins"]);
+  if (!preGuard.ok) return preGuard.response;
+
+  const body = await req.json().catch(() => ({}));
   const parsed = patchMemberSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -342,7 +345,10 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const body = await req.json();
+  const preGuard = await requireStaffAccess(req, ["staff:manage_branch", "staff:manage_admins"]);
+  if (!preGuard.ok) return preGuard.response;
+
+  const body = await req.json().catch(() => ({}));
   const parsed = deleteMemberSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

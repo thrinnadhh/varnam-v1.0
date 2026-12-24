@@ -24,6 +24,9 @@ import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
 import { parseScannedQrToken } from "../src/lib/billing/scan-parser";
 import { buildUtf8Csv, escapeCsvCell } from "../src/lib/audit";
+import { hashAppLockPin, verifyAppLockPin } from "../src/lib/auth/pin-crypto";
+import { detectInAppBrowser, mapPasskeyErrorMessage } from "../src/lib/auth/passkey-support";
+import { shouldTriggerAppLock } from "../src/lib/auth/app-lock-logic";
 
 async function main() {
   console.log("Running Varnam Boutique QR verification suite...\n");
@@ -349,6 +352,84 @@ async function main() {
   assert.ok(csvOut.includes("'=SUM(A1),1450.00"), "CSV must neutralize leading '=' formula");
   assert.ok(csvOut.includes("Tea,50.00"), "CSV must preserve normal text and numbers");
   console.log("✓ U4: CSV formula-injection sanitizer assertions passed");
+
+  // 13. Passkey & App Lock Unit Tests
+  const pinA = await hashAppLockPin("2580");
+  const pinB = await hashAppLockPin("2580");
+  assert.ok(pinA.startsWith("pbkdf2$100000$"), "PIN hash must use PBKDF2 format");
+  assert.notEqual(pinA, pinB, "Each hash must use a fresh random salt");
+  assert.ok(!pinA.includes("2580"), "PIN hash must never contain raw PIN");
+  assert.equal(await verifyAppLockPin("2580", pinA), true, "Correct PIN should verify");
+  assert.equal(await verifyAppLockPin("0000", pinA), false, "Wrong PIN should fail");
+  assert.equal(await verifyAppLockPin("12a4", pinA), false, "Non-4-digit PIN should fail");
+  assert.equal(await verifyAppLockPin("12", pinA), false, "Short PIN should fail");
+
+  assert.equal(detectInAppBrowser("Mozilla/5.0 WhatsApp/2.24.0"), true);
+  assert.equal(detectInAppBrowser("Mozilla/5.0 Instagram 310.0"), true);
+  assert.equal(detectInAppBrowser("Mozilla/5.0 (iPhone) Safari/604.1"), false);
+  assert.ok(mapPasskeyErrorMessage({ name: "NotAllowedError" }).toLowerCase().includes("cancelled"));
+  assert.ok(mapPasskeyErrorMessage({ name: "InvalidStateError" }).toLowerCase().includes("already"));
+  assert.ok(mapPasskeyErrorMessage({ name: "AbortError" }).toLowerCase().includes("cancelled"));
+  assert.ok(mapPasskeyErrorMessage({ name: "SecurityError" }).toLowerCase().includes("domain"));
+
+  const baseNow = 1_700_000_000_000;
+  assert.equal(
+    shouldTriggerAppLock({
+      lockEnabled: true,
+      isLocked: false,
+      lastActiveAt: baseNow - 10_000,
+      hiddenAt: baseNow - 8_000,
+      now: baseNow,
+      idleTimeoutMs: 180_000,
+      lockOnBackground: true,
+      backgroundGraceMs: 15_000,
+    }),
+    false,
+    "8s away with 15s grace must not lock"
+  );
+  assert.equal(
+    shouldTriggerAppLock({
+      lockEnabled: true,
+      isLocked: false,
+      lastActiveAt: baseNow - 30_000,
+      hiddenAt: baseNow - 25_000,
+      now: baseNow,
+      idleTimeoutMs: 180_000,
+      lockOnBackground: true,
+      backgroundGraceMs: 15_000,
+    }),
+    true,
+    "25s away with lockOnBackground must lock"
+  );
+  assert.equal(
+    shouldTriggerAppLock({
+      lockEnabled: true,
+      isLocked: false,
+      lastActiveAt: baseNow - 600_000,
+      hiddenAt: null,
+      now: baseNow,
+      idleTimeoutMs: 180_000,
+      lockOnBackground: false,
+      backgroundGraceMs: 15_000,
+    }),
+    true,
+    "10m sleep jump with 3m idle timeout must lock"
+  );
+  assert.equal(
+    shouldTriggerAppLock({
+      lockEnabled: false,
+      isLocked: false,
+      lastActiveAt: baseNow - 999_999,
+      hiddenAt: baseNow - 999_999,
+      now: baseNow,
+      idleTimeoutMs: 60_000,
+      lockOnBackground: true,
+      backgroundGraceMs: 15_000,
+    }),
+    false,
+    "Disabled lock must never trigger"
+  );
+  console.log("✓ Passkey & App Lock unit assertions (pin-crypto, WebView/error map, grace logic) passed");
 
   console.log("\nAll automated verification checks passed!");
 }

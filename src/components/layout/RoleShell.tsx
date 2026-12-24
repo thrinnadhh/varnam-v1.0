@@ -21,7 +21,10 @@ import {
   Truck,
   Menu,
   X,
+  Lock,
+  Fingerprint,
 } from "lucide-react";
+import { useAppLock } from "@/components/auth/AppLockProvider";
 import { can, canAccessRoute, getLandingRouteForRole } from "@/lib/permissions";
 import { hasPermission } from "@/lib/rbac/permissions";
 import { useStaffSession } from "@/hooks/useStaffSession";
@@ -53,6 +56,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, role, loading } = useStaffSession();
+  const { lockEnabled, lockNow, clearLockStateForSignOut } = useAppLock();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -235,6 +239,13 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                 >
                   <ReceiptIndianRupee className="h-4 w-4 shrink-0" /> Counter Billing
                 </Link>
+                <Link
+                  href="/security"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[var(--sidebar-text,#E2E8F0)]/85 hover:bg-white/10"
+                >
+                  <Fingerprint className="h-4 w-4 shrink-0" /> Screen Lock &amp; Passkeys
+                </Link>
               </div>
             </nav>
 
@@ -243,6 +254,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={async () => {
                   setMobileMenuOpen(false);
+                  clearLockStateForSignOut();
                   await createClient().auth.signOut().catch(() => {});
                   router.push("/login");
                 }}
@@ -314,6 +326,9 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
                 <Link href="/billing" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]">
                   <ReceiptIndianRupee className="h-4 w-4" /> Counter Billing
                 </Link>
+                <Link href="/security" className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-[var(--sidebar-text,#E2E8F0)]/80 hover:bg-white/10 hover:text-[var(--sidebar-text,#E2E8F0)]">
+                  <Fingerprint className="h-4 w-4" /> Screen Lock
+                </Link>
               </div>
             )}
           </nav>
@@ -322,6 +337,7 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={async () => {
+                clearLockStateForSignOut();
                 await createClient().auth.signOut().catch(() => {});
                 router.push("/login");
               }}
@@ -366,6 +382,25 @@ export function RoleShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {lockEnabled && (
+              <button
+                type="button"
+                onClick={lockNow}
+                aria-label="Lock app now"
+                title="Lock app now"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border,#E6DDD0)] bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)] hover:bg-neutral-100"
+              >
+                <Lock className="h-4 w-4" />
+              </button>
+            )}
+            <Link
+              href="/security"
+              aria-label="Screen Lock & Passkeys"
+              title="Screen Lock & Passkeys"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--card-border,#E6DDD0)] bg-[var(--bg-canvas,#FAF8F5)] text-[var(--primary-text,#0B1B3D)] hover:bg-neutral-100"
+            >
+              <Fingerprint className="h-4 w-4" />
+            </Link>
             <FeedbackButton />
             {pendingCount > 0 && (
               <Link

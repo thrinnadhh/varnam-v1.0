@@ -16,6 +16,7 @@ import {
   User,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useAppLock } from "@/components/auth/AppLockProvider";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { useToast } from "@/components/layout/ToastProvider";
@@ -26,6 +27,7 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
   const { user } = useStaffSession();
   const { pushToast } = useToast();
 
+  const { lockEnabled, lockNow, clearLockStateForSignOut } = useAppLock();
   const [menuOpen, setMenuOpen] = useState(false);
   const [customerLocked, setCustomerLocked] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -166,10 +168,32 @@ export function SalesShell({ children }: { children: React.ReactNode }) {
             </nav>
 
             {!customerLocked && (
-              <div className="safe-pb border-t border-[#E6DDD0] pt-4">
+              <div className="safe-pb space-y-1.5 border-t border-[#E6DDD0] pt-4">
+                <Link
+                  href="/security"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium text-[#1C1917] hover:bg-[#F3EDE4]"
+                >
+                  <Lock className="h-4 w-4" />
+                  Screen Lock &amp; Passkeys
+                </Link>
+                {lockEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      lockNow();
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium text-amber-900 hover:bg-amber-50"
+                  >
+                    <Lock className="h-4 w-4" />
+                    Lock App Now
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
+                    clearLockStateForSignOut();
                     await createClient().auth.signOut().catch(() => {});
                     router.push("/login");
                   }}

@@ -96,6 +96,9 @@ export function canAccessRoute(state: EffectiveAccessState | string, pathname: s
   if (pathname === "/change-password" || pathname.startsWith("/change-password/")) {
     return true;
   }
+  if (pathname === "/security" || pathname.startsWith("/security/")) {
+    return true;
+  }
 
   if (pathname === "/sales" || pathname.startsWith("/sales/")) {
     return hasPermission(eff, "inventory:intake") || hasPermission(eff, "inventory:reprint_tag");

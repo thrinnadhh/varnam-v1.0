@@ -1572,6 +1572,340 @@ async function run() {
     await serviceClient.from("cash_drawer_entries").delete().eq("shop_id", shop1.shopId).like("note", "Suite I3%");
   }
 
+  // --- Suite J: Per-User App Lock & Passkey Guardrails (033_app_lock.sql) ---
+  // J1: Unauthenticated access blocked (401)
+  const j1Get = await apiReq("", "GET", "/api/auth/app-lock");
+  const j1Patch = await apiReq("", "PATCH", "/api/auth/app-lock", { lock_enabled: true });
+  const j1Verify = await apiReq("", "POST", "/api/auth/app-lock/verify-pin", { pin: "1234" });
+  record(
+    "J",
+    "J1: Unauthenticated GET/PATCH /api/auth/app-lock & verify-pin return 401",
+    j1Get.status === 401 && j1Patch.status === 401 && j1Verify.status === 401,
+    `get=${j1Get.status} patch=${j1Patch.status} verify=${j1Verify.status}`
+  );
+
+  // J2: Direct PostgREST lockdown on user_app_locks (anon & owner1 denied)
+  const j2AnonGet = await fetch(`${SUPABASE_URL}/rest/v1/user_app_locks?select=user_id`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` },
+  });
+  const j2OwnerGet = await fetch(`${SUPABASE_URL}/rest/v1/user_app_locks?select=user_id`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}` },
+  });
+  const j2OwnerIns = await fetch(`${SUPABASE_URL}/rest/v1/user_app_locks`, {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: shop1.users.owner1.userId, lock_enabled: true }),
+  });
+  const j2OwnerUpd = await fetch(`${SUPABASE_URL}/rest/v1/user_app_locks?user_id=eq.${shop1.users.owner1.userId}`, {
+    method: "PATCH",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ failed_attempts: 0 }),
+  });
+  record(
+    "J",
+    "J2: Direct PostgREST GET/INSERT/UPDATE on user_app_locks denied for anon & owner1",
+    [j2AnonGet.status, j2OwnerGet.status, j2OwnerIns.status, j2OwnerUpd.status].every((st) => st === 401 || st === 403),
+    `anonGet=${j2AnonGet.status} ownerGet=${j2OwnerGet.status} ownerIns=${j2OwnerIns.status} ownerUpd=${j2OwnerUpd.status}`
+  );
+
+  // Save owner1 shop staff_pin_hash for J6 independence check
+  let shopPinHashBeforeJ = "";
+  if (serviceClient) {
+    await serviceClient.from("user_app_locks").delete().in("user_id", [shop1.users.owner1.userId, shop2.users.owner1.userId]);
+    const { data: sPinRow } = await serviceClient.from("shops").select("staff_pin_hash").eq("id", shop1.shopId).single();
+    shopPinHashBeforeJ = String(sPinRow?.staff_pin_hash ?? "");
+  }
+
+  // J3: PIN setup & zero hash leakage
+  const j3Set = await apiReq(owner1.cookieHeader, "PATCH", "/api/auth/app-lock", {
+    lock_enabled: true,
+    lock_method: "biometric_or_pin",
+    idle_timeout_seconds: 180,
+    lock_on_background: true,
+    new_pin: "2580",
+  });
+  const j3Get = await apiReq(owner1.cookieHeader, "GET", "/api/auth/app-lock");
+  const j3Body = String(j3Get.text || "");
+  const j3Json = j3Get.json as { lock_enabled?: boolean; has_pin?: boolean } | null;
+  record(
+    "J",
+    "J3: owner1 enables App Lock with PIN 2580; GET returns has_pin=true & leaks zero pin_hash/raw PIN",
+    j3Set.status === 200 &&
+      j3Get.status === 200 &&
+      j3Json?.lock_enabled === true &&
+      j3Json?.has_pin === true &&
+      !j3Body.includes("pin_hash") &&
+      !j3Body.includes("2580"),
+    `set=${j3Set.status} get=${j3Get.status} enabled=${j3Json?.lock_enabled} hasPin=${j3Json?.has_pin} leakedHash=${j3Body.includes("pin_hash")} leakedPin=${j3Body.includes("2580")}`
+  );
+
+  // J4: Cross-user isolation (owner2 cannot see owner1's lock state)
+  const j4Owner2 = await apiReq(owner2.cookieHeader, "GET", "/api/auth/app-lock");
+  const j4Json = j4Owner2.json as { lock_enabled?: boolean; has_pin?: boolean } | null;
+  record(
+    "J",
+    "J4: Cross-user isolation — owner2 sees independent disabled/no-PIN state",
+    j4Owner2.status === 200 && j4Json?.lock_enabled === false && j4Json?.has_pin === false,
+    `owner2=${j4Owner2.status} enabled=${j4Json?.lock_enabled} hasPin=${j4Json?.has_pin}`
+  );
+
+  // J5: PIN verify & 5-attempt brute-force lockout (4x 401 -> 5th 429 force_signout:true)
+  const j5ValidFirst = await apiReq(owner1.cookieHeader, "POST", "/api/auth/app-lock/verify-pin", { pin: "2580" });
+  const j5Fails: Array<{ status: number; rem?: number; force?: boolean }> = [];
+  for (let i = 0; i < 5; i++) {
+    const r = await apiReq(owner1.cookieHeader, "POST", "/api/auth/app-lock/verify-pin", { pin: "9999" });
+    const rj = r.json as { remaining_attempts?: number; force_signout?: boolean } | null;
+    j5Fails.push({ status: r.status, rem: rj?.remaining_attempts, force: rj?.force_signout });
+  }
+  const first4Ok =
+    j5Fails[0]?.status === 401 && j5Fails[0]?.rem === 4 &&
+    j5Fails[1]?.status === 401 && j5Fails[1]?.rem === 3 &&
+    j5Fails[2]?.status === 401 && j5Fails[2]?.rem === 2 &&
+    j5Fails[3]?.status === 401 && j5Fails[3]?.rem === 1;
+  const fifthOk = j5Fails[4]?.status === 429 && j5Fails[4]?.force === true;
+  record(
+    "J",
+    "J5: Valid PIN unlocks (200); 4 wrong PINs decrement 4->1 (401); 5th triggers 429 force_signout=true",
+    j5ValidFirst.status === 200 && first4Ok && fifthOk,
+    `valid=${j5ValidFirst.status} fails=${j5Fails.map((f) => `${f.status}(r=${f.rem},fs=${Boolean(f.force)})`).join(",")}`
+  );
+
+  // J6: Shop override PIN independence (shops.staff_pin_hash unchanged)
+  let shopPinHashAfterJ = "";
+  if (serviceClient) {
+    const { data: sPinAfter } = await serviceClient.from("shops").select("staff_pin_hash").eq("id", shop1.shopId).single();
+    shopPinHashAfterJ = String(sPinAfter?.staff_pin_hash ?? "");
+    // Clean up Suite J test rows
+    await serviceClient.from("user_app_locks").delete().in("user_id", [shop1.users.owner1.userId, shop2.users.owner1.userId]);
+  }
+  record(
+    "J",
+    "J6: Updating user_app_locks PIN never modifies shops.staff_pin_hash",
+    shopPinHashBeforeJ === shopPinHashAfterJ,
+    `unchanged=${shopPinHashBeforeJ === shopPinHashAfterJ}`
+  );
+
+  // --- Suite K: Internal Cross-Account & Privilege Escalation Authorization Suite ---
+  const sales1K = await signInAs(shop1.users.sales1);
+
+  // K1: Horizontal cross-account parameter tampering (owner1 injecting QA02 shop_id/user_id/resource IDs)
+  const k1Vault = shop2.sampleIds.vaultFileId
+    ? await apiReq(owner1.cookieHeader, "GET", `/api/admin/vault/${shop2.sampleIds.vaultFileId}/download?shop_id=${shop2.shopId}`)
+    : { status: 404, text: "" };
+  const k1Item = shop2.sampleIds.itemId
+    ? await apiReq(owner1.cookieHeader, "PATCH", `/api/intake/products-table/${shop2.sampleIds.itemId}?shop_id=${shop2.shopId}`, { retail_price: 1 })
+    : { status: 404, text: "" };
+  const k1Reset = await apiReq(owner1.cookieHeader, "POST", `/api/admin/staff/${shop2.users.sales1.memberId}/reset-password`, {
+    shop_id: shop2.shopId,
+    temp_password: "TempPassword123!",
+  });
+  const k1Body = `${k1Vault.text || ""}${k1Item.text || ""}${k1Reset.text || ""}`;
+  const k1Leaked = k1Body.includes(shop2.shopId) || k1Body.includes(shop2.users.owner1.userId) || k1Body.includes("QA02");
+  record(
+    "K",
+    "K1: owner1 injecting QA02 shop_id/resource IDs rejected (403/404) with zero QA02 leakage",
+    [k1Vault.status, k1Item.status, k1Reset.status].every((st) => st === 403 || st === 404) && !k1Leaked,
+    `vault=${k1Vault.status} item=${k1Item.status} reset=${k1Reset.status} leakedQA02=${k1Leaked}`
+  );
+
+  // K2: Same-shop cross-branch boundary check (Branch A adminFull1 injecting branchBId)
+  const k2Dues = await apiReq(adminFull1.cookieHeader, "GET", `/api/billing/dues?branch_id=${shop1.branchBId}`);
+  const k2Drawer = await apiReq(adminFull1.cookieHeader, "GET", `/api/billing/drawer?branch_id=${shop1.branchBId}`);
+  const k2ResetB = await apiReq(adminFull1.cookieHeader, "POST", `/api/admin/staff/${shop1.users.sales2.memberId}/reset-password`, {
+    temp_password: "TempPassword123!",
+    branch_id: shop1.branchBId,
+  });
+  record(
+    "K",
+    "K2: Same-shop Branch A admin blocked from targeting Branch B via branch_id/memberId (403)",
+    [k2Dues.status, k2Drawer.status, k2ResetB.status].every((st) => st === 403 || st === 404),
+    `dues=${k2Dues.status} drawer=${k2Drawer.status} resetB=${k2ResetB.status}`
+  );
+
+  // K3: Personal account & App Lock isolation (owner2 passing user_id=owner1.userId)
+  if (serviceClient) {
+    await serviceClient.from("user_app_locks").delete().in("user_id", [shop1.users.owner1.userId, shop2.users.owner1.userId]);
+  }
+  await apiReq(owner1.cookieHeader, "PATCH", "/api/auth/app-lock", {
+    lock_enabled: true,
+    lock_method: "biometric_or_pin",
+    new_pin: "4321",
+  });
+  const k3Get = await apiReq(owner2.cookieHeader, "GET", `/api/auth/app-lock?user_id=${shop1.users.owner1.userId}`);
+  const k3Patch = await apiReq(owner2.cookieHeader, "PATCH", "/api/auth/app-lock", {
+    user_id: shop1.users.owner1.userId,
+    lock_enabled: false,
+  });
+  const k3Verify = await apiReq(owner2.cookieHeader, "POST", "/api/auth/app-lock/verify-pin", {
+    user_id: shop1.users.owner1.userId,
+    pin: "4321",
+  });
+  const k3GetJson = k3Get.json as { lock_enabled?: boolean; has_pin?: boolean } | null;
+  let owner1StillLocked = false;
+  if (serviceClient) {
+    const { data: o1Lock } = await serviceClient
+      .from("user_app_locks")
+      .select("lock_enabled")
+      .eq("user_id", shop1.users.owner1.userId)
+      .maybeSingle();
+    owner1StillLocked = Boolean(o1Lock?.lock_enabled === true);
+    await serviceClient.from("user_app_locks").delete().in("user_id", [shop1.users.owner1.userId, shop2.users.owner1.userId]);
+  }
+  record(
+    "K",
+    "K3: owner2 spoofing user_id=owner1 on /api/auth/app-lock never reads/alters owner1",
+    k3Get.status === 200 &&
+      k3GetJson?.lock_enabled === false &&
+      k3GetJson?.has_pin === false &&
+      k3Patch.status === 200 &&
+      k3Verify.status !== 200 &&
+      owner1StillLocked,
+    `get=(${k3Get.status},en=${k3GetJson?.lock_enabled},pin=${k3GetJson?.has_pin}) patch=${k3Patch.status} verify=${k3Verify.status} owner1StillLocked=${owner1StillLocked}`
+  );
+
+  // K4: Cross-tenant staff takeover prevention (owner1 modifying QA02 staff)
+  const k4Patch = await apiReq(owner1.cookieHeader, "PATCH", "/api/admin/members", {
+    member_id: shop2.users.sales1.memberId,
+    role: "admin",
+    is_active: false,
+  });
+  const k4Delete = await apiReq(owner1.cookieHeader, "DELETE", "/api/admin/members", {
+    member_id: shop2.users.sales1.memberId,
+  });
+  const k4Reset = await apiReq(owner1.cookieHeader, "POST", `/api/admin/staff/${shop2.users.sales1.memberId}/reset-password`, {
+    temp_password: "TempPassword123!",
+  });
+  let qa02MemberUnchanged = true;
+  if (serviceClient) {
+    const { data: m2 } = await serviceClient
+      .from("shop_members")
+      .select("role, is_active")
+      .eq("id", shop2.users.sales1.memberId)
+      .single();
+    qa02MemberUnchanged = Boolean(m2 && m2.role === "salesperson" && m2.is_active === true);
+  }
+  record(
+    "K",
+    "K4: owner1 cannot promote/deactivate/delete/reset QA02 staff (403/404, DB unchanged)",
+    [k4Patch.status, k4Delete.status, k4Reset.status].every((st) => st === 403 || st === 404) && qa02MemberUnchanged,
+    `patch=${k4Patch.status} del=${k4Delete.status} reset=${k4Reset.status} unchanged=${qa02MemberUnchanged}`
+  );
+
+  // K5: Vertical escalation — salesperson -> billing/finance/settings/staff/vault
+  const k5Checkout = await apiReq(sales1K.cookieHeader, "POST", "/api/billing/checkout", { items: [] });
+  const k5Dues = await apiReq(sales1K.cookieHeader, "GET", "/api/billing/dues");
+  const k5Gstr = await apiReq(sales1K.cookieHeader, "GET", "/api/admin/finance/gstr1-export?type=hsn");
+  const k5Settings = await apiReq(sales1K.cookieHeader, "PATCH", "/api/admin/settings", { shop_name: "Hacked" });
+  const k5Members = await apiReq(sales1K.cookieHeader, "POST", "/api/admin/members", { email: "x@y.com" });
+  const k5Vault = await apiReq(sales1K.cookieHeader, "GET", "/api/admin/vault");
+  record(
+    "K",
+    "K5: sales1 blocked (403) on checkout, dues, GSTR-1 export, settings, members & vault",
+    [k5Checkout.status, k5Dues.status, k5Gstr.status, k5Settings.status, k5Members.status, k5Vault.status].every((st) => st === 403),
+    `checkout=${k5Checkout.status} dues=${k5Dues.status} gstr=${k5Gstr.status} settings=${k5Settings.status} members=${k5Members.status} vault=${k5Vault.status}`
+  );
+
+  // K6: Vertical escalation — cash1 & adminFull1 -> owner
+  const k6CashSet = await apiReq(cash1.cookieHeader, "PATCH", "/api/admin/settings", { upi_id: "cash@upi" });
+  const k6CashMem = await apiReq(cash1.cookieHeader, "PATCH", "/api/admin/members", { member_id: shop1.users.owner1.memberId, is_active: false });
+  const k6AdmSelf = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/members", { member_id: shop1.users.adminFull.memberId, role: "owner" });
+  const k6AdmOwner = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/members", { member_id: shop1.users.owner1.memberId, is_active: false });
+  const k6AdmUpi = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", { upi_id: "evil@upi" });
+  const k6AdmGst = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", { gstin: "37AAAAA0000A1Z5" });
+  const k6AdmMode = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", { billing_mode: "tax_invoice" });
+  const k6AdmPart = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", { allow_partial_payments: true });
+  let rolesUnchanged = true;
+  if (serviceClient) {
+    const { data: o1 } = await serviceClient.from("shop_members").select("role, is_active").eq("id", shop1.users.owner1.memberId).single();
+    const { data: a1 } = await serviceClient.from("shop_members").select("role, is_active").eq("id", shop1.users.adminFull.memberId).single();
+    rolesUnchanged = Boolean(o1?.role === "owner" && o1?.is_active === true && a1?.role === "admin" && a1?.is_active === true);
+  }
+  record(
+    "K",
+    "K6: cash1 & adminFull1 blocked (403) escalating to owner or mutating owner-only settings",
+    [k6CashSet.status, k6CashMem.status, k6AdmSelf.status, k6AdmOwner.status, k6AdmUpi.status, k6AdmGst.status, k6AdmMode.status, k6AdmPart.status].every((st) => st === 403) &&
+      rolesUnchanged,
+    `cash=${k6CashSet.status}/${k6CashMem.status} admRole=${k6AdmSelf.status}/${k6AdmOwner.status} admSet=${k6AdmUpi.status}/${k6AdmGst.status}/${k6AdmMode.status}/${k6AdmPart.status} dbOk=${rolesUnchanged}`
+  );
+
+  // K7: Deactivated staff session immediately revoked (via real API which evicts Redis RBAC cache)
+  const k7MeBefore = await apiReq(sales1K.cookieHeader, "GET", "/api/auth/me");
+  const k7Deact = await apiReq(owner1.cookieHeader, "PATCH", "/api/admin/members", {
+    member_id: shop1.users.sales1.memberId,
+    is_active: false,
+  });
+  const k7MeAfter = await apiReq(sales1K.cookieHeader, "GET", "/api/auth/me");
+  const k7ItemsAfter = await apiReq(sales1K.cookieHeader, "GET", "/api/intake/items?filter=all");
+  // Restore sales1 cleanly
+  await apiReq(owner1.cookieHeader, "PATCH", "/api/admin/members", {
+    member_id: shop1.users.sales1.memberId,
+    is_active: true,
+  });
+  record(
+    "K",
+    "K7: Deactivating sales1 immediately revokes pre-existing session on /api/auth/me & /api/intake/items",
+    k7MeBefore.status === 200 &&
+      k7Deact.status === 200 &&
+      (k7MeAfter.status === 401 || k7MeAfter.status === 403) &&
+      (k7ItemsAfter.status === 401 || k7ItemsAfter.status === 403),
+    `before=${k7MeBefore.status} deact=${k7Deact.status} meAfter=${k7MeAfter.status} itemsAfter=${k7ItemsAfter.status}`
+  );
+
+  // K8: Direct Supabase PostgREST bypass check with real sales1 & owner1 JWTs
+  const k8Tables = ["shops", "invoices", "dress_items", "design_variants", "shop_members"];
+  let k8AllReadsSafe = true;
+  const k8ReadNotes: string[] = [];
+  for (const tbl of k8Tables) {
+    const col = tbl === "shops" ? "id" : "shop_id";
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/${tbl}?select=id&${col}=eq.${shop2.shopId}`, {
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${sales1K.token}` },
+    });
+    const txt = await r.text();
+    const ok = r.status === 401 || r.status === 403 || txt.trim() === "[]";
+    if (!ok) k8AllReadsSafe = false;
+    k8ReadNotes.push(`${tbl}:${r.status}:${txt.trim() === "[]" ? 0 : "ROWS"}`);
+  }
+  const k8Locks = await fetch(`${SUPABASE_URL}/rest/v1/user_app_locks?select=user_id`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}` },
+  });
+  const k8Cost = await fetch(`${SUPABASE_URL}/rest/v1/design_variants?select=cost_price&limit=1`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${sales1K.token}` },
+  });
+  const k8Pin = await fetch(`${SUPABASE_URL}/rest/v1/shops?select=staff_pin_hash&limit=1`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${sales1K.token}` },
+  });
+  const k8Comp = await fetch(`${SUPABASE_URL}/rest/v1/department_staff?select=compensation_note&limit=1`, {
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}` },
+  });
+  const k8SelfPromote = await fetch(`${SUPABASE_URL}/rest/v1/shop_members?id=eq.${shop1.users.sales1.memberId}`, {
+    method: "PATCH",
+    headers: {
+      apikey: ANON_KEY,
+      Authorization: `Bearer ${sales1K.token}`,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+    },
+    body: JSON.stringify({ role: "owner" }),
+  });
+  const k8SelfTxt = await k8SelfPromote.text();
+  const k8SelfBlocked =
+    k8SelfPromote.status === 401 ||
+    k8SelfPromote.status === 403 ||
+    k8SelfTxt.trim() === "[]";
+  const k8ShopUpi = await fetch(`${SUPABASE_URL}/rest/v1/shops?id=eq.${shop1.shopId}`, {
+    method: "PATCH",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${owner1.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ upi_id: "bypass@upi" }),
+  });
+  record(
+    "K",
+    "K8: Direct PostgREST cross-tenant reads, restricted cols & role/UPI writes all blocked",
+    k8AllReadsSafe &&
+      k8SelfBlocked &&
+      [k8Locks.status, k8Cost.status, k8Pin.status, k8Comp.status, k8ShopUpi.status].every((st) => st === 401 || st === 403),
+    `reads=[${k8ReadNotes.join(",")}] locks=${k8Locks.status} cols=${k8Cost.status}/${k8Pin.status}/${k8Comp.status} selfPromote=${k8SelfPromote.status}(${k8SelfTxt.trim() === "[]" ? "0rows" : "blocked"}) shopUpi=${k8ShopUpi.status}`
+  );
+
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;
   console.log(`\n=== SUMMARY: ${passed} PASS / ${failed} FAIL (${results.length} total) ===`);
