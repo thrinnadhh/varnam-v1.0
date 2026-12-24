@@ -18,6 +18,9 @@ import {
 } from "../src/lib/pdf-stickers";
 import { toPublicVariantCard } from "../src/lib/public-queries";
 import { computeCheckoutTotals, round2 } from "../src/lib/billing-math";
+import { suggestApparelGstRate } from "../src/lib/gst-hsn";
+import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
+import { buildUpiPaymentUri } from "../src/lib/upi";
 
 async function main() {
   console.log("Running Varnam Boutique QR verification suite...\n");
@@ -196,6 +199,53 @@ async function main() {
   assert.equal(excTotals.lines[0].tax_amount, 108);
   assert.equal(excTotals.lines[0].line_total, 1008);
   console.log("✓ Tax-inclusive & tax-exclusive billing math assertions passed");
+
+  // 6. Phase 1: Sep 2025+ Indian apparel GST/HSN rate rules
+  assert.equal(suggestApparelGstRate("5007", 25000), 5, "Silk saree 5007 at ₹25,000 must be 5%");
+  assert.equal(suggestApparelGstRate("6204", 2400), 5, "Readymade kurta 6204 at ₹2,400 must be 5%");
+  assert.equal(suggestApparelGstRate("6204", 6800), 18, "Lehenga 6204 at ₹6,800 must be 18%");
+  console.log("✓ Apparel GST/HSN rate assertions passed");
+
+  // 7. Phase 1: WhatsApp phone normalization & bill/reminder URL builder
+  assert.equal(normalizeIndianPhone("+91 98765-43210"), "919876543210");
+  assert.equal(normalizeIndianPhone("09876543210"), "919876543210");
+  assert.equal(normalizeIndianPhone("9876543210"), "919876543210");
+  const waUrl = buildWhatsAppBillUrl({
+    phone: "+91 98765 43210",
+    shopName: "Silk Atelier",
+    invoiceNumber: "INV-0042",
+    billedAtIst: "24 Dec 2026, 12:30 PM",
+    grandTotal: 4500,
+    amountPaid: 1500,
+    balanceDue: 3000,
+    dueAtIst: "31 Dec 2026, 06:00 PM",
+    receiptUrl: "https://vrn.app/r/abc123",
+    mode: "receipt",
+  });
+  assert.ok(waUrl.startsWith("https://wa.me/919876543210?text="), `Unexpected WA URL prefix: ${waUrl}`);
+  const waDecoded = decodeURIComponent(waUrl.split("?text=")[1]);
+  assert.ok(waDecoded.includes("4,500.00"), "WA text missing grandTotal");
+  assert.ok(waDecoded.includes("1,500.00"), "WA text missing amountPaid");
+  assert.ok(waDecoded.includes("3,000.00"), "WA text missing balanceDue");
+  assert.ok(waDecoded.includes("31 Dec 2026, 06:00 PM"), "WA text missing due date/time");
+  assert.ok(waDecoded.includes("https://vrn.app/r/abc123"), "WA text missing receipt URL");
+  console.log("✓ WhatsApp bill URL & phone normalization assertions passed");
+
+  // 8. Phase 1: NPCI UPI deep link builder
+  const upiUri = buildUpiPaymentUri({
+    upiId: "silk@okaxis",
+    payeeName: "Silk Atelier",
+    amount: 1250,
+    note: "INV-0042",
+  });
+  assert.ok(upiUri.startsWith("upi://pay?"), `Unexpected UPI URI prefix: ${upiUri}`);
+  const upiParams = new URLSearchParams(upiUri.slice("upi://pay?".length));
+  assert.equal(upiParams.get("pa"), "silk@okaxis");
+  assert.equal(upiParams.get("pn"), "Silk Atelier");
+  assert.equal(upiParams.get("am"), "1250.00");
+  assert.equal(upiParams.get("cu"), "INR");
+  assert.equal(upiParams.get("tn"), "INV-0042");
+  console.log("✓ NPCI UPI deep link URI assertions passed");
 
   console.log("\nAll automated verification checks passed!");
 }

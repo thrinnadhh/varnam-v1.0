@@ -680,6 +680,12 @@ async function seed() {
       if (insInv?.public_token) {
         sampleIds.sampleReceiptPublicToken = insInv.public_token as string;
       }
+      // Keep next_invoice_seq ahead of seeded REC-<shopCode>-00001
+      await admin
+        .from("shops")
+        .update({ next_invoice_seq: 2 })
+        .eq("id", shopId)
+        .lt("next_invoice_seq", 2);
     }
 
     manifestShops.push({

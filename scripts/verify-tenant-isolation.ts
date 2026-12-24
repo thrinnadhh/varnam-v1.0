@@ -843,6 +843,281 @@ async function run() {
     `status=${loginRes.status}, XFO=${xfo}, XCTO=${xcto}, RP=${rp}, CSP=${csp}`
   );
 
+  // --- Suite H: Cash Manager Phase 1 (031_cash_manager_phase1.sql) ---
+  const owner2 = await signInAs(shop2.users.owner1);
+  const cash2 = await signInAs(shop2.users.cash1);
+
+  // H1. Branch Admin cannot toggle allow_partial_payments -> 403 OWNER_ONLY_SETTING
+  const h1 = await apiReq(adminFull1.cookieHeader, "PATCH", "/api/admin/settings", {
+    allow_partial_payments: true,
+  });
+  record(
+    "H",
+    "H1: Branch Admin blocked toggling allow_partial_payments (403)",
+    h1.status === 403,
+    h1.status === 403 ? `status=403` : fmtFail(h1.status, h1.text)
+  );
+
+  // Ensure QA01 starts with allow_partial_payments = false and next_invoice_seq past seeded invoices
+  let origInvoiceSeq = 1;
+  if (serviceClient) {
+    const { data: sCfg } = await serviceClient
+      .from("shops")
+      .select("next_invoice_seq")
+      .eq("id", shop1.shopId)
+      .single();
+    origInvoiceSeq = Number(sCfg?.next_invoice_seq ?? 1);
+    const { count: invCount } = await serviceClient
+      .from("invoices")
+      .select("id", { count: "exact", head: true })
+      .eq("shop_id", shop1.shopId);
+    const safeNextSeq = Math.max(origInvoiceSeq, (invCount ?? 0) + 1);
+    await serviceClient
+      .from("shops")
+      .update({ allow_partial_payments: false, partial_payment_min_pct: 20, next_invoice_seq: safeNextSeq })
+      .eq("id", shop1.shopId);
+  }
+
+  // H2. With allow_partial_payments = false, partial payment checkout -> 403 PARTIAL_PAYMENTS_DISABLED
+  const dueIso = new Date(Date.now() + 7 * 86400000).toISOString();
+  const h2 = await apiReq(cash1.cookieHeader, "POST", "/api/billing/checkout", {
+    idempotency_key: `qa-h2-${Date.now()}`,
+    customer_name: "Partial Test Disabled",
+    customer_phone: "9876543210",
+    due_at: dueIso,
+    items: [{ description: "Suite H2 Service Item", qty: 1, unit_price: 1000, tax_rate: 5 }],
+    payments: [{ method: "cash", amount: 300 }],
+  });
+  record(
+    "H",
+    "H2: Partial checkout blocked when allow_partial_payments=false (403)",
+    h2.status === 403 && String(h2.text).includes("PARTIAL_PAYMENTS_DISABLED"),
+    `status=${h2.status} body=${truncBody(h2.text, 120)}`
+  );
+
+  // H3. Owner enables allow_partial_payments = true; test missing phone/due_at -> 400; valid -> 200/201 partial
+  const enablePartial = await apiReq(owner1.cookieHeader, "PATCH", "/api/admin/settings", {
+    allow_partial_payments: true,
+    partial_payment_min_pct: 20,
+  });
+  const h3NoPhone = await apiReq(cash1.cookieHeader, "POST", "/api/billing/checkout", {
+    idempotency_key: `qa-h3-nophone-${Date.now()}`,
+    customer_name: "Missing Phone",
+    due_at: dueIso,
+    items: [{ description: "Suite H3 Service Item", qty: 1, unit_price: 1000, tax_rate: 5 }],
+    payments: [{ method: "cash", amount: 400 }],
+  });
+  const h3NoDue = await apiReq(cash1.cookieHeader, "POST", "/api/billing/checkout", {
+    idempotency_key: `qa-h3-nodue-${Date.now()}`,
+    customer_name: "Missing Due",
+    customer_phone: "9876543210",
+    items: [{ description: "Suite H3 Service Item", qty: 1, unit_price: 1000, tax_rate: 5 }],
+    payments: [{ method: "cash", amount: 400 }],
+  });
+  record(
+    "H",
+    "H3a: Partial checkout rejects missing customer phone or due_at (400)",
+    enablePartial.status === 200 && h3NoPhone.status === 400 && h3NoDue.status === 400,
+    `enable=${enablePartial.status}, noPhone=${h3NoPhone.status}, noDue=${h3NoDue.status}`
+  );
+
+  const h3Ok = await apiReq(cash1.cookieHeader, "POST", "/api/billing/checkout", {
+    idempotency_key: `qa-h3-ok-${Date.now()}`,
+    customer_name: "Ananya Rao",
+    customer_phone: "9876543210",
+    customer_email: "ananya@example.com",
+    due_at: dueIso,
+    payment_note: "Advance paid in Suite H",
+    items: [{ description: "Suite H3 Embroidery Service", qty: 1, unit_price: 1000, tax_rate: 5 }],
+    payments: [{ method: "cash", amount: 400 }],
+  });
+  const h3Json = h3Ok.json as {
+    invoice_id?: string;
+    public_token?: string;
+    grand_total?: number;
+    amount_paid?: number;
+    balance_due?: number;
+    payment_status?: string;
+  } | null;
+  const h3InvoiceId = h3Json?.invoice_id;
+  const h3PublicToken = h3Json?.public_token;
+  const h3Balance = Number(h3Json?.balance_due ?? 0);
+  const h3Grand = Number(h3Json?.grand_total ?? 0);
+  const h3Paid = Number(h3Json?.amount_paid ?? 0);
+  record(
+    "H",
+    "H3b: Valid partial checkout creates partial invoice with exact amounts",
+    (h3Ok.status === 200 || h3Ok.status === 201) &&
+      Boolean(h3InvoiceId) &&
+      h3Json?.payment_status === "partial" &&
+      Math.abs(h3Paid - 400) < 0.01 &&
+      Math.abs(h3Balance - (h3Grand - 400)) < 0.01,
+    `status=${h3Ok.status} payStatus=${h3Json?.payment_status} paid=${h3Paid} bal=${h3Balance} grand=${h3Grand}`
+  );
+
+  // H4. collect-balance: overpayment -> 400; cross-tenant (owner2/cash2) -> 403/404; valid settlement -> paid
+  if (h3InvoiceId) {
+    const h4Over = await apiReq(
+      cash1.cookieHeader,
+      "POST",
+      `/api/billing/invoices/${h3InvoiceId}/collect-balance`,
+      { payments: [{ method: "upi", amount: h3Balance + 100 }] }
+    );
+    const h4Cross = await apiReq(
+      owner2.cookieHeader,
+      "POST",
+      `/api/billing/invoices/${h3InvoiceId}/collect-balance`,
+      { payments: [{ method: "cash", amount: h3Balance }] }
+    );
+    const h4CrossCash = await apiReq(
+      cash2.cookieHeader,
+      "POST",
+      `/api/billing/invoices/${h3InvoiceId}/collect-balance`,
+      { payments: [{ method: "cash", amount: h3Balance }] }
+    );
+    record(
+      "H",
+      "H4a: collect-balance rejects overpayment (400) & cross-tenant (403/404)",
+      h4Over.status === 400 &&
+        (h4Cross.status === 403 || h4Cross.status === 404) &&
+        (h4CrossCash.status === 403 || h4CrossCash.status === 404),
+      `over=${h4Over.status}, owner2=${h4Cross.status}, cash2=${h4CrossCash.status}`
+    );
+
+    const h4Settle = await apiReq(
+      cash1.cookieHeader,
+      "POST",
+      `/api/billing/invoices/${h3InvoiceId}/collect-balance`,
+      { payments: [{ method: "upi", amount: h3Balance }], note: "Final settlement H4" }
+    );
+    const h4Json = h4Settle.json as {
+      payment_status?: string;
+      balance_due?: number;
+      settled_at?: string | null;
+    } | null;
+    record(
+      "H",
+      "H4b: Valid collect-balance settles invoice to paid (balance=0, settled_at set)",
+      h4Settle.status === 200 &&
+        h4Json?.payment_status === "paid" &&
+        Number(h4Json?.balance_due ?? -1) === 0 &&
+        Boolean(h4Json?.settled_at),
+      `status=${h4Settle.status} payStatus=${h4Json?.payment_status} bal=${h4Json?.balance_due} settledAt=${Boolean(h4Json?.settled_at)}`
+    );
+  } else {
+    record("H", "H4: collect-balance tests (requires H3 invoice)", false, "H3 did not return invoice_id");
+  }
+
+  // H5. Direct PostgREST RPC collect_invoice_balance denied for anon and cash1
+  const h5Anon = await fetch(`${SUPABASE_URL}/rest/v1/rpc/collect_invoice_balance`, {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      p_shop_id: shop1.shopId,
+      p_branch_id: shop1.branchAId,
+      p_invoice_id: h3InvoiceId ?? shop1.shopId,
+      p_actor_user_id: shop1.users.cash1.userId,
+      p_actor_name: "Cash 1",
+      p_payments: [{ method: "cash", amount: 1 }],
+      p_note: null,
+      p_new_due_at: null,
+    }),
+  });
+  const h5Cash = await fetch(`${SUPABASE_URL}/rest/v1/rpc/collect_invoice_balance`, {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${cash1.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      p_shop_id: shop1.shopId,
+      p_branch_id: shop1.branchAId,
+      p_invoice_id: h3InvoiceId ?? shop1.shopId,
+      p_actor_user_id: shop1.users.cash1.userId,
+      p_actor_name: "Cash 1",
+      p_payments: [{ method: "cash", amount: 1 }],
+      p_note: null,
+      p_new_due_at: null,
+    }),
+  });
+  const h5AnonTxt = await h5Anon.text();
+  const h5CashTxt = await h5Cash.text();
+  record(
+    "H",
+    "H5: Direct PostgREST RPC collect_invoice_balance denied for anon & cash1",
+    (h5Anon.status === 401 || h5Anon.status === 403 || h5AnonTxt.includes("42501")) &&
+      (h5Cash.status === 401 || h5Cash.status === 403 || h5CashTxt.includes("42501")),
+    `anon=${h5Anon.status}, cash1=${h5Cash.status}`
+  );
+
+  // H6. Public receipt returns Phase 1 fields + payment_history while masking phone & email
+  if (h3PublicToken) {
+    const h6Res = await fetch(`${BASE_URL}/api/public/receipts/${h3PublicToken}`);
+    const h6Text = await h6Res.text();
+    let h6Json: {
+      invoice?: Record<string, unknown>;
+      items?: Array<Record<string, unknown>>;
+      payment_history?: unknown[];
+    } | null = null;
+    try { h6Json = JSON.parse(h6Text); } catch {}
+    const inv = h6Json?.invoice ?? {};
+    const firstItem = h6Json?.items?.[0] ?? {};
+    const leakedPhone = h6Text.includes("9876543210");
+    const leakedEmail = h6Text.includes("ananya@example.com");
+    const hasFields =
+      "payment_status" in inv &&
+      "amount_paid" in inv &&
+      "balance_due" in inv &&
+      "due_at" in inv &&
+      Array.isArray(h6Json?.payment_history) &&
+      h6Json!.payment_history!.length >= 2 &&
+      "cgst_amount" in firstItem &&
+      "sgst_amount" in firstItem;
+    record(
+      "H",
+      "H6: Public receipt returns Phase 1 fields/history & masks phone/email",
+      h6Res.status === 200 && hasFields && !leakedPhone && !leakedEmail,
+      `status=${h6Res.status}, hasFields=${hasFields}, history=${h6Json?.payment_history?.length ?? 0}, leakedPhone=${leakedPhone}, leakedEmail=${leakedEmail}`
+    );
+  } else {
+    record("H", "H6: Public receipt check (requires H3 public_token)", false, "H3 did not return public_token");
+  }
+
+  // H7. GSTR-1 HSN CSV export scoped strictly to QA01 for owner1, 403 for sales1 (fresh session since F7 revoked sales1's initial JWT)
+  const freshSales1H = await signInAs(shop1.users.sales1);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const fromStr = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+  const h7Owner = await apiReq(
+    owner1.cookieHeader,
+    "GET",
+    `/api/admin/finance/gstr1-export?from=${fromStr}&to=${todayStr}&type=hsn`
+  );
+  const h7Sales = await apiReq(
+    freshSales1H.cookieHeader,
+    "GET",
+    `/api/admin/finance/gstr1-export?from=${fromStr}&to=${todayStr}&type=hsn`
+  );
+  const h7OwnerCsv = String(h7Owner.text || "");
+  record(
+    "H",
+    "H7: GSTR-1 HSN CSV export works for owner1 (no QA02 leak) & 403 for sales1",
+    h7Owner.status === 200 &&
+      h7OwnerCsv.includes("HSN") &&
+      !h7OwnerCsv.includes("QA02") &&
+      h7Sales.status === 403,
+    `owner1=${h7Owner.status}, hasHsnHeader=${h7OwnerCsv.includes("HSN")}, leakedQA02=${h7OwnerCsv.includes("QA02")}, sales1=${h7Sales.status}`
+  );
+
+  // Clean up Suite H fixture invoice & reset allow_partial_payments = false on QA01
+  if (serviceClient) {
+    if (h3InvoiceId) {
+      await serviceClient.from("invoice_payments").delete().eq("invoice_id", h3InvoiceId);
+      await serviceClient.from("invoice_items").delete().eq("invoice_id", h3InvoiceId);
+      await serviceClient.from("invoices").delete().eq("id", h3InvoiceId);
+    }
+    await serviceClient
+      .from("shops")
+      .update({ allow_partial_payments: false })
+      .eq("id", shop1.shopId);
+  }
+
   const passed = results.filter((r) => r.passed).length;
   const failed = results.filter((r) => !r.passed).length;
   console.log(`\n=== SUMMARY: ${passed} PASS / ${failed} FAIL (${results.length} total) ===`);

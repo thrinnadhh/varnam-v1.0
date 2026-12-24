@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, Loader2, ExternalLink, Wallet } from "lucide-react";
+import { Download, Loader2, ExternalLink, Wallet, Info } from "lucide-react";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { extractApiError } from "@/lib/api/client";
 import { Can } from "@/components/rbac/Can";
@@ -43,6 +43,11 @@ function FinanceGstInner() {
   const [q, setQ] = useState("");
 
   const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
+  const [exportFrom, setExportFrom] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [exportTo, setExportTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [dCash, setDCash] = useState("0");
   const [dUpi, setDUpi] = useState("0");
   const [dCard, setDCard] = useState("0");
@@ -258,39 +263,143 @@ function FinanceGstInner() {
           </div>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <a
-            href="/api/admin/finance/exports/gstr1"
-            className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-white p-5 hover:border-[var(--accent)]"
-          >
-            <div>
-              <p className="text-sm font-bold">GSTR-1 Sales CSV</p>
-              <p className="text-[11px] text-[var(--muted)]">Taxable, CGST/SGST, totals</p>
+        <div className="space-y-4">
+          {/* GST & CA Exports (GSTR-1) */}
+          <div className="rounded-2xl border border-[var(--line)] bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[var(--ink)]">
+                  GST &amp; CA Exports (GSTR-1)
+                </h2>
+                <p className="text-xs text-[var(--muted)]">
+                  Select a month or custom date range to download accountant-ready CSVs.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[var(--muted)]">From</span>
+                  <input
+                    type="date"
+                    value={exportFrom}
+                    onChange={(e) => setExportFrom(e.target.value)}
+                    className="min-h-[36px] rounded-lg border border-[var(--line)] px-2.5 text-xs"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[var(--muted)]">To</span>
+                  <input
+                    type="date"
+                    value={exportTo}
+                    onChange={(e) => setExportTo(e.target.value)}
+                    className="min-h-[36px] rounded-lg border border-[var(--line)] px-2.5 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const m = now.getMonth();
+                    setExportFrom(`${y}-${String(m + 1).padStart(2, "0")}-01`);
+                    setExportTo(now.toISOString().slice(0, 10));
+                  }}
+                  className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2.5 text-[11px] font-semibold text-[var(--ink)]"
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+                    setExportFrom(start.toISOString().slice(0, 10));
+                    setExportTo(end.toISOString().slice(0, 10));
+                  }}
+                  className="min-h-[36px] rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2.5 text-[11px] font-semibold text-[var(--ink)]"
+                >
+                  Last Month
+                </button>
+              </div>
             </div>
-            <Download className="h-5 w-5 text-[var(--accent)]" />
-          </a>
-          <a
-            href="/api/admin/finance/exports/cash-upi-register"
-            className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-white p-5 hover:border-[var(--accent)]"
-          >
-            <div>
-              <p className="text-sm font-bold">Cash / UPI Register</p>
-              <p className="text-[11px] text-[var(--muted)]">Daily payment split CSV</p>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <a
+                href={`/api/admin/finance/gstr1-export?from=${encodeURIComponent(exportFrom)}&to=${encodeURIComponent(exportTo)}&type=b2cs`}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 transition hover:border-[var(--accent)]"
+              >
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink)]">GSTR-1 B2CS Summary (CSV)</p>
+                  <p className="text-[11px] text-[var(--muted)]">Rate &amp; state-wise taxable totals</p>
+                </div>
+                <Download className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              </a>
+              <a
+                href={`/api/admin/finance/gstr1-export?from=${encodeURIComponent(exportFrom)}&to=${encodeURIComponent(exportTo)}&type=hsn`}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 transition hover:border-[var(--accent)]"
+              >
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink)]">GSTR-1 HSN-Wise Summary (CSV)</p>
+                  <p className="text-[11px] text-[var(--muted)]">HSN qty, taxable value &amp; tax split</p>
+                </div>
+                <Download className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              </a>
+              <a
+                href={`/api/admin/finance/gstr1-export?from=${encodeURIComponent(exportFrom)}&to=${encodeURIComponent(exportTo)}&type=invoices`}
+                className="flex items-center justify-between rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4 transition hover:border-[var(--accent)]"
+              >
+                <div>
+                  <p className="text-xs font-bold text-[var(--ink)]">Detailed Invoice &amp; Dues Register (CSV)</p>
+                  <p className="text-[11px] text-[var(--muted)]">Paid, partial &amp; balance due ledger</p>
+                </div>
+                <Download className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              </a>
             </div>
-            <Download className="h-5 w-5 text-[var(--accent)]" />
-          </a>
-          <Can perform="pricing:view_cost">
+
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span>
+                <strong>Sep 2025+ Indian Apparel GST Rule:</strong> Unstitched sarees/fabric (Chapters 50–55) attract{" "}
+                <strong>5% flat</strong> GST; Stitched garments (Chapters 61–63) attract{" "}
+                <strong>5% up to ₹2,500/pc</strong> and <strong>18% above ₹2,500/pc</strong>.
+              </span>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
             <a
-              href="/api/admin/finance/exports/margins"
-              className="flex items-center justify-between rounded-2xl border border-[#B45309]/40 bg-[#FFFDF7] p-5 hover:border-[#B45309]"
+              href="/api/admin/finance/exports/gstr1"
+              className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-white p-5 hover:border-[var(--accent)]"
             >
               <div>
-                <p className="text-sm font-bold text-[#78350F]">Margins CSV (Owner)</p>
-                <p className="text-[11px] text-[#78716C]">Itemized profit &amp; margin %</p>
+                <p className="text-sm font-bold">GSTR-1 Sales CSV (Legacy)</p>
+                <p className="text-[11px] text-[var(--muted)]">Taxable, CGST/SGST, totals</p>
               </div>
-              <Download className="h-5 w-5 text-[#B45309]" />
+              <Download className="h-5 w-5 text-[var(--accent)]" />
             </a>
-          </Can>
+            <a
+              href="/api/admin/finance/exports/cash-upi-register"
+              className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-white p-5 hover:border-[var(--accent)]"
+            >
+              <div>
+                <p className="text-sm font-bold">Cash / UPI Register</p>
+                <p className="text-[11px] text-[var(--muted)]">Daily payment split CSV</p>
+              </div>
+              <Download className="h-5 w-5 text-[var(--accent)]" />
+            </a>
+            <Can perform="pricing:view_cost">
+              <a
+                href="/api/admin/finance/exports/margins"
+                className="flex items-center justify-between rounded-2xl border border-[#B45309]/40 bg-[#FFFDF7] p-5 hover:border-[#B45309]"
+              >
+                <div>
+                  <p className="text-sm font-bold text-[#78350F]">Margins CSV (Owner)</p>
+                  <p className="text-[11px] text-[#78716C]">Itemized profit &amp; margin %</p>
+                </div>
+                <Download className="h-5 w-5 text-[#B45309]" />
+              </a>
+            </Can>
+          </div>
         </div>
       )}
     </div>

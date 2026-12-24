@@ -17,13 +17,24 @@ import {
   Tag,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Copy,
+  Check,
 } from "lucide-react";
 import { formatInr, round2 } from "@/lib/billing-math";
 import { extractApiError } from "@/lib/api/client";
+import { buildWhatsAppBillUrl } from "@/lib/whatsapp";
 import { useToast } from "@/components/layout/ToastProvider";
 import { CashflowPanel } from "@/components/billing/CashflowPanel";
 import { ReturnsBillsPanel } from "@/components/billing/ReturnsBillsPanel";
 import { PostBillUnclipModal } from "@/components/billing/PostBillUnclipModal";
+import { PendingDuesPanel } from "@/components/billing/PendingDuesPanel";
+import { UpiQrModal } from "@/components/billing/UpiQrModal";
+import {
+  ThermalReceiptSlip,
+  type ThermalReceiptData,
+} from "@/components/billing/ThermalReceiptSlip";
+import { HeldCartsDrawer, type HeldCart } from "@/components/billing/HeldCartsDrawer";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { useStaffSession } from "@/hooks/useStaffSession";
 
@@ -47,8 +58,50 @@ interface PendingTag {
   short_token: string;
 }
 
-type CounterTab = "desk" | "cashflow" | "returns" | "unclips";
+type CounterTab = "desk" | "dues" | "cashflow" | "returns" | "unclips";
 type PayMode = "upi" | "cash" | "upi_cash";
+
+interface BillingShopConfig {
+  shop_name?: string;
+  shop_code?: string;
+  shop_address?: string | null;
+  shop_phone?: string | null;
+  upi_id?: string | null;
+  billing_mode?: string;
+  gstin?: string | null;
+  shop_state_code?: string | null;
+  receipt_paper_width?: "58mm" | "80mm" | "a4";
+  receipt_footer?: string | null;
+  allow_partial_payments?: boolean;
+  partial_payment_min_pct?: number;
+  default_due_days?: number;
+}
+
+function defaultDueDatetimeIst(daysAhead: number): string {
+  const base = new Date(Date.now() + Math.max(0, daysAhead) * 86_400_000);
+  const datePart = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(base);
+  return `${datePart}T18:00`;
+}
+
+function formatIstDateTimeShort(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
+}
 
 function BillingPageContent() {
   const { pushToast } = useToast();
@@ -62,6 +115,10 @@ function BillingPageContent() {
   const [todayCash, setTodayCash] = useState(0);
   const [todayUpi, setTodayUpi] = useState(0);
   const [pendingUnclips, setPendingUnclips] = useState<PendingTag[]>([]);
+  const [duesCount, setDuesCount] = useState(0);
+  const [overdueCount, setOverdueCount] = useState(0);
+  const [billingConfig, setBillingConfig] = useState<BillingShopConfig>({});
+  const [showUpiQr, setShowUpiQr] = useState(false);
 
   // Cart & Scan
   const [scanInput, setScanInput] = useState("");
@@ -102,6 +159,12 @@ function BillingPageContent() {
   const [cashTendered, setCashTendered] = useState("");
   const [unclipImmediately, setUnclipImmediately] = useState(true);
 
+  // Partial / Advance Payment
+  const [isPartialPayment, setIsPartialPayment] = useState(false);
+  const [partialPaidInput, setPartialPaidInput] = useState("");
+  const [dueAtInput, setDueAtInput] = useState("");
+  const [paymentNote, setPaymentNote] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [soldJump, setSoldJump] = useState<{ txnId: string } | null>(null);
@@ -111,8 +174,18 @@ function BillingPageContent() {
     invoice_number: string;
     receipt_url: string;
     grand_total: number;
+    amount_paid: number;
+    balance_due: number;
+    due_at: string | null;
+    customer_phone: string | null;
+    customer_name: string | null;
+    payment_note: string | null;
+    slip: ThermalReceiptData;
     pending_tags: Array<{ tag_id: string; tag_code: string }>;
   } | null>(null);
+  const [waPhoneOverride, setWaPhoneOverride] = useState("");
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
+  const [showReceiptSlip, setShowReceiptSlip] = useState(false);
   const [showUnclipModal, setShowUnclipModal] = useState(false);
 
   const subtotal = round2(cart.reduce((s, l) => s + l.unit_price * l.qty, 0));
@@ -206,6 +279,32 @@ function BillingPageContent() {
       .then(async (r) => (r.ok ? ((await r.json()) as { salespersons?: typeof salespersons }) : null))
       .then((d) => {
         if (d?.salespersons) setSalespersons(d.salespersons);
+      })
+      .catch(() => {});
+    fetch("/api/billing/config", { cache: "no-store" })
+      .then(async (r) => (r.ok ? ((await r.json()) as BillingShopConfig & { config?: BillingShopConfig }) : null))
+      .then((d) => {
+        if (!d) return;
+        const cfg = d.config ?? d;
+        setBillingConfig(cfg);
+        if (cfg.default_due_days !== undefined) {
+          setDueAtInput((prev) => prev || defaultDueDatetimeIst(Number(cfg.default_due_days ?? 7)));
+        }
+      })
+      .catch(() => {});
+    fetch("/api/billing/dues", { cache: "no-store" })
+      .then(async (r) =>
+        r.ok
+          ? ((await r.json()) as {
+              summary?: { total_pending_count?: number; overdue_count?: number };
+            })
+          : null
+      )
+      .then((d) => {
+        if (d?.summary) {
+          setDuesCount(Number(d.summary.total_pending_count ?? 0));
+          setOverdueCount(Number(d.summary.overdue_count ?? 0));
+        }
       })
       .catch(() => {});
   }, [loadCounterPulse]);
@@ -344,51 +443,102 @@ function BillingPageContent() {
     setAddonPrice("");
   }
 
+  const handleDuesCountChange = useCallback((total: number, overdue: number) => {
+    setDuesCount(total);
+    setOverdueCount(overdue);
+  }, []);
+
+  const canPartial = Boolean(billingConfig.allow_partial_payments);
+  const minAdvancePct = Math.max(0, Math.min(100, Number(billingConfig.partial_payment_min_pct ?? 0)));
+  const minAdvanceAmount = round2((grandTotal * minAdvancePct) / 100);
+  const availCredit = returningInfo?.store_credit_balance ?? 0;
+  const creditUsedPreview =
+    applyStoreCredit && !isWalkIn ? round2(Math.min(grandTotal, availCredit)) : 0;
+  const remainingAfterCreditPreview = round2(Math.max(0, grandTotal - creditUsedPreview));
+
+  const effectiveTargetPay =
+    canPartial && isPartialPayment
+      ? round2(Math.max(0, Math.min(remainingAfterCreditPreview, Number(partialPaidInput || 0))))
+      : remainingAfterCreditPreview;
+
+  const partialTotalPaid = round2(creditUsedPreview + effectiveTargetPay);
+  const partialBalanceDue = round2(Math.max(0, grandTotal - partialTotalPaid));
+  const partialCustomerDigits = customerPhone.replace(/\D/g, "");
+  const partialBelowMin =
+    canPartial &&
+    isPartialPayment &&
+    partialTotalPaid < minAdvanceAmount - 0.01;
+  const partialMissingDetails =
+    canPartial &&
+    isPartialPayment &&
+    partialBalanceDue > 0.01 &&
+    (isWalkIn || !customerName.trim() || partialCustomerDigits.length !== 10 || !dueAtInput);
+
   function handleSplitChange(which: "upi" | "cash", val: string) {
+    const target = effectiveTargetPay;
     const num = Number(val);
     if (which === "upi") {
       setUpiInput(val);
-      if (Number.isFinite(num) && num >= 0 && num <= grandTotal) {
-        setCashInput(String(round2(grandTotal - num)));
+      if (Number.isFinite(num) && num >= 0 && num <= target) {
+        setCashInput(String(round2(target - num)));
       }
     } else {
       setCashInput(val);
-      if (Number.isFinite(num) && num >= 0 && num <= grandTotal) {
-        setUpiInput(String(round2(grandTotal - num)));
+      if (Number.isFinite(num) && num >= 0 && num <= target) {
+        setUpiInput(String(round2(target - num)));
       }
     }
   }
 
-  const splitUpi = payMode === "upi_cash" ? round2(Number(upiInput || 0)) : payMode === "upi" ? grandTotal : 0;
-  const splitCash = payMode === "upi_cash" ? round2(Number(cashInput || 0)) : payMode === "cash" ? grandTotal : 0;
-  const splitRemaining = round2(grandTotal - (splitUpi + splitCash));
+  const splitUpi =
+    payMode === "upi_cash"
+      ? round2(Number(upiInput || 0))
+      : payMode === "upi"
+        ? effectiveTargetPay
+        : 0;
+  const splitCash =
+    payMode === "upi_cash"
+      ? round2(Number(cashInput || 0))
+      : payMode === "cash"
+        ? effectiveTargetPay
+        : 0;
+  const splitRemaining = round2(effectiveTargetPay - (splitUpi + splitCash));
   const splitValid =
     payMode !== "upi_cash"
-      ? grandTotal >= 0
-      : splitUpi > 0 && splitCash > 0 && Math.abs(splitRemaining) <= 0.01;
+      ? true
+      : effectiveTargetPay <= 0
+        ? true
+        : splitUpi > 0 && splitCash > 0 && Math.abs(splitRemaining) <= 0.01;
+
+  const checkoutDisabled =
+    busy ||
+    cart.length === 0 ||
+    !splitValid ||
+    partialBelowMin ||
+    partialMissingDetails;
 
   async function handleCheckout() {
-    if (cart.length === 0 || !splitValid) return;
+    if (checkoutDisabled) return;
     setError(null);
     setBusy(true);
     try {
-      const availCredit = returningInfo?.store_credit_balance ?? 0;
-      const creditUsed = applyStoreCredit && !isWalkIn ? round2(Math.min(grandTotal, availCredit)) : 0;
-      const remainingAfterCredit = round2(Math.max(0, grandTotal - creditUsed));
+      const creditUsed = creditUsedPreview;
+      const collectNow = effectiveTargetPay;
+      const isActualPartial = canPartial && isPartialPayment && partialBalanceDue > 0.01;
 
       const payments: Array<{ method: "upi" | "cash" | "store_credit"; amount: number }> = [];
       let effectivePayMode: "upi" | "cash" | "upi_cash" | "store_credit" = payMode;
       if (creditUsed > 0) {
         payments.push({ method: "store_credit", amount: creditUsed });
       }
-      if (remainingAfterCredit > 0) {
+      if (collectNow > 0) {
         if (payMode === "upi") {
-          payments.push({ method: "upi", amount: remainingAfterCredit });
+          payments.push({ method: "upi", amount: collectNow });
         } else if (payMode === "cash") {
-          payments.push({ method: "cash", amount: remainingAfterCredit });
+          payments.push({ method: "cash", amount: collectNow });
         } else {
-          const adjUpi = round2(Math.min(splitUpi, remainingAfterCredit));
-          const adjCash = round2(Math.max(0, remainingAfterCredit - adjUpi));
+          const adjUpi = round2(Math.min(splitUpi, collectNow));
+          const adjCash = round2(Math.max(0, collectNow - adjUpi));
           if (adjUpi > 0) payments.push({ method: "upi", amount: adjUpi });
           if (adjCash > 0) payments.push({ method: "cash", amount: adjCash });
           if (adjUpi > 0 && adjCash <= 0) effectivePayMode = "upi";
@@ -398,6 +548,15 @@ function BillingPageContent() {
         effectivePayMode = "store_credit";
       }
 
+      const billedCustomerPhone = isWalkIn ? null : customerPhone.trim() || null;
+      const billedCustomerName = isWalkIn ? null : customerName.trim() || null;
+      const dueAtIso =
+        isActualPartial && dueAtInput ? new Date(`${dueAtInput}:00+05:30`).toISOString() : null;
+      const cartSnapshot = [...cart];
+      const subtotalSnap = subtotal;
+      const discountSnap = discountAmount;
+      const noteSnap = paymentNote.trim() || null;
+
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -405,8 +564,8 @@ function BillingPageContent() {
           idempotency_key: idempotencyKeyRef.current,
           store_credit_amount: creditUsed,
           is_walk_in: isWalkIn,
-          customer_phone: isWalkIn ? null : customerPhone.trim() || null,
-          customer_name: isWalkIn ? null : customerName.trim() || null,
+          customer_phone: billedCustomerPhone,
+          customer_name: billedCustomerName,
           customer_email: isWalkIn ? null : customerEmail.trim() || null,
           customer_gstin: isWalkIn ? null : customerGstin.trim() || null,
           customer_notes: isWalkIn ? null : customerNotes.trim() || null,
@@ -418,7 +577,16 @@ function BillingPageContent() {
           salesperson_id: salespersonId || null,
           payment_mode: effectivePayMode,
           unclip_immediately: unclipImmediately,
-          items: cart.map((l) => ({
+          ...(isActualPartial
+            ? {
+                due_at: dueAtIso,
+                payment_note: noteSnap,
+                allow_empty_payments: payments.length === 0,
+              }
+            : noteSnap
+              ? { payment_note: noteSnap }
+              : {}),
+          items: cartSnapshot.map((l) => ({
             dress_item_id: l.dress_item_id,
             description: l.description,
             size_code: l.size_code,
@@ -436,6 +604,10 @@ function BillingPageContent() {
         invoice_number?: string;
         receipt_url?: string;
         grand_total?: number;
+        amount_paid?: number;
+        balance_due?: number;
+        due_at?: string | null;
+        tax_amount?: number;
         pending_unclip_tags?: Array<{ tag_id?: string; qr_tag_id?: string; tag_code: string }>;
       } | null;
       if (!res.ok || !json) {
@@ -448,17 +620,75 @@ function BillingPageContent() {
       }
       setApplyStoreCredit(false);
 
+      const finalGrand = Number(json.grand_total ?? grandTotal);
+      const finalBalance = Number(json.balance_due ?? (isActualPartial ? partialBalanceDue : 0));
+      const finalPaid = Number(json.amount_paid ?? Math.max(0, finalGrand - finalBalance));
+      const finalDueAt = json.due_at ?? dueAtIso ?? null;
+      const nowIso = new Date().toISOString();
+
+      const slip: ThermalReceiptData = {
+        shopName: billingConfig.shop_name || user?.shopCode || "Boutique",
+        shopAddress: billingConfig.shop_address ?? null,
+        shopPhone: billingConfig.shop_phone ?? null,
+        shopGstin: billingConfig.gstin ?? null,
+        upiId: billingConfig.upi_id ?? null,
+        receiptFooter: billingConfig.receipt_footer ?? null,
+        invoiceType: billingConfig.billing_mode || "simple_receipt",
+        invoiceNumber: json.invoice_number || json.transaction_id || "",
+        transactionId: json.transaction_id || null,
+        billedAt: nowIso,
+        cashierName: user?.name || null,
+        customerName: billedCustomerName,
+        customerPhone: billedCustomerPhone,
+        items: cartSnapshot.map((l) => ({
+          description: l.description,
+          size: l.size_code,
+          qty: l.qty,
+          unit_price: l.unit_price,
+          tax_rate: l.tax_rate,
+          line_total: round2(l.unit_price * l.qty),
+        })),
+        subtotal: subtotalSnap,
+        discountTotal: discountSnap,
+        taxTotal: Number(json.tax_amount ?? 0),
+        grandTotal: finalGrand,
+        amountPaid: finalPaid,
+        balanceDue: finalBalance,
+        dueAt: finalDueAt,
+        paymentNote: noteSnap,
+        paymentHistory: payments.map((p) => ({
+          paid_at: nowIso,
+          method: p.method,
+          amount: p.amount,
+          is_settlement: false,
+        })),
+        receiptUrl: json.receipt_url || null,
+      };
+
       setCompletedBill({
         transaction_id: json.transaction_id || "",
         invoice_number: json.invoice_number || "",
         receipt_url: json.receipt_url || "",
-        grand_total: Number(json.grand_total ?? 0),
+        grand_total: finalGrand,
+        amount_paid: finalPaid,
+        balance_due: finalBalance,
+        due_at: finalDueAt,
+        customer_phone: billedCustomerPhone,
+        customer_name: billedCustomerName,
+        payment_note: noteSnap,
+        slip,
         pending_tags: (json.pending_unclip_tags ?? []).map((t) => ({
           tag_id: t.tag_id || t.qr_tag_id || "",
           tag_code: t.tag_code,
         })),
       });
-      pushToast(`Billed ${json.transaction_id}!`);
+      setWaPhoneOverride(billedCustomerPhone || "");
+      setCopiedReceipt(false);
+      pushToast(
+        finalBalance > 0.01
+          ? `Advance saved · ${formatInr(finalBalance)} due`
+          : `Billed ${json.transaction_id}!`
+      );
       setCart([]);
       setDiscountValue("0");
       setDiscountPin("");
@@ -468,6 +698,10 @@ function BillingPageContent() {
       setUpiInput("");
       setCashInput("");
       setCashTendered("");
+      setIsPartialPayment(false);
+      setPartialPaidInput("");
+      setPaymentNote("");
+      setDueAtInput(defaultDueDatetimeIst(Number(billingConfig.default_due_days ?? 7)));
       setCustomerPhone("");
       setCustomerName("");
       setCustomerEmail("");
@@ -524,6 +758,68 @@ function BillingPageContent() {
           >
             Pending Unclip: {pendingUnclips.length}
           </button>
+          {user?.shopId && (
+            <HeldCartsDrawer
+              shopId={user.shopId}
+              branchId={user.branchId || "default"}
+              currentCartEmpty={cart.length === 0}
+              onHoldCurrent={(note) => {
+                if (cart.length === 0) return null;
+                const snapshot: Omit<HeldCart, "id" | "parkedAt" | "note"> = {
+                  items: cart,
+                  customer: {
+                    isWalkIn,
+                    phone: customerPhone,
+                    name: customerName,
+                    email: customerEmail,
+                    gstin: customerGstin,
+                    notes: customerNotes,
+                    salespersonId,
+                  },
+                  discount: { type: discountType, value: discountValue },
+                  couponCode: appliedCoupon?.code ?? null,
+                  paymentNote,
+                };
+                setCart([]);
+                setCustomerPhone("");
+                setCustomerName("");
+                setCustomerEmail("");
+                setCustomerGstin("");
+                setCustomerNotes("");
+                setDiscountValue("0");
+                setAppliedCoupon(null);
+                setPaymentNote("");
+                pushToast(`Parked cart: ${note || "Untitled"}`);
+                return snapshot;
+              }}
+              onResume={(held) => {
+                setCart(
+                  held.items.map((it) => ({
+                    ...it,
+                    material: it.material ?? null,
+                    size_code: it.size_code ?? null,
+                    thumbnail_url: it.thumbnail_url ?? null,
+                  }))
+                );
+                if (held.customer) {
+                  setIsWalkIn(Boolean(held.customer.isWalkIn));
+                  setCustomerPhone(held.customer.phone ?? "");
+                  setCustomerName(held.customer.name ?? "");
+                  setCustomerEmail(held.customer.email ?? "");
+                  setCustomerGstin(held.customer.gstin ?? "");
+                  setCustomerNotes(held.customer.notes ?? "");
+                  setSalespersonId(held.customer.salespersonId ?? "");
+                }
+                if (held.discount) {
+                  setDiscountType(held.discount.type);
+                  setDiscountValue(held.discount.value);
+                }
+                if (held.paymentNote !== undefined) setPaymentNote(held.paymentNote);
+                setTab("desk");
+                pushToast(`Resumed cart: ${held.note || "Parked bill"}`);
+              }}
+            />
+          )}
         </div>
       </div>
 
@@ -532,6 +828,7 @@ function BillingPageContent() {
         {(
           [
             ["desk", "Billing Desk", ReceiptIndianRupee],
+            ["dues", `Pending Dues${duesCount > 0 ? ` (${duesCount})` : ""}`, Clock],
             ["cashflow", "Cash Flow", BarChart3],
             ["returns", "Returns & Bills", RotateCcw],
             ["unclips", `Pending Unclips (${pendingUnclips.length})`, Tag],
@@ -547,9 +844,21 @@ function BillingPageContent() {
           >
             <Icon className="h-3.5 w-3.5" />
             {label}
+            {key === "dues" && overdueCount > 0 && (
+              <span className="ml-0.5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                {overdueCount}
+              </span>
+            )}
           </button>
         ))}
       </div>
+
+      {tab === "dues" && (
+        <PendingDuesPanel
+          shopConfig={billingConfig}
+          onCountChange={handleDuesCountChange}
+        />
+      )}
 
       {tab === "cashflow" && <CashflowPanel />}
 
@@ -922,6 +1231,100 @@ function BillingPageContent() {
                 </div>
               </div>
 
+              {/* Partial / Advance Payment Toggle (Owner-gated) */}
+              {canPartial && grandTotal > 0 && (
+                <div className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/60 p-3 text-xs">
+                  <label className="flex items-center justify-between gap-2 font-bold text-amber-950">
+                    <span>Accept Partial / Advance Payment</span>
+                    <input
+                      type="checkbox"
+                      checked={isPartialPayment}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsPartialPayment(checked);
+                        if (checked) {
+                          setIsWalkIn(false);
+                          const defaultAdv =
+                            minAdvancePct > 0
+                              ? round2(Math.max(0, minAdvanceAmount - creditUsedPreview))
+                              : round2(remainingAfterCreditPreview / 2);
+                          setPartialPaidInput(String(defaultAdv));
+                          if (!dueAtInput) {
+                            setDueAtInput(defaultDueDatetimeIst(Number(billingConfig.default_due_days ?? 7)));
+                          }
+                        } else {
+                          setPartialPaidInput("");
+                        }
+                      }}
+                      className="h-4 w-4 accent-[#B45309]"
+                    />
+                  </label>
+                  {isPartialPayment && (
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-semibold text-amber-900">
+                            Paid Now (₹){minAdvancePct > 0 ? ` · min ${minAdvancePct}%` : ""}
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            max={remainingAfterCreditPreview}
+                            step="0.01"
+                            value={partialPaidInput}
+                            onChange={(e) => {
+                              setPartialPaidInput(e.target.value);
+                              if (payMode === "upi_cash") {
+                                const t = Math.max(0, Number(e.target.value || 0));
+                                setUpiInput(String(round2(t / 2)));
+                                setCashInput(String(round2(t - round2(t / 2))));
+                              }
+                            }}
+                            className="min-h-[38px] w-full rounded-lg border border-amber-300 bg-white px-2.5 font-mono font-bold"
+                          />
+                        </label>
+                        <div className="flex flex-col justify-between rounded-lg border border-amber-300 bg-white px-2.5 py-1.5">
+                          <span className="text-[10px] font-semibold text-amber-900">
+                            Balance Due
+                          </span>
+                          <span className="font-mono text-sm font-bold text-[#B45309]">
+                            {formatInr(partialBalanceDue)}
+                          </span>
+                        </div>
+                      </div>
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-semibold text-amber-900">
+                          Balance Due Date &amp; Time (IST) *
+                        </span>
+                        <input
+                          type="datetime-local"
+                          value={dueAtInput}
+                          onChange={(e) => setDueAtInput(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-amber-300 bg-white px-2.5 font-mono text-xs"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={paymentNote}
+                        onChange={(e) => setPaymentNote(e.target.value)}
+                        placeholder="Payment note (e.g. Balance on pickup)"
+                        className="min-h-[36px] w-full rounded-lg border border-amber-200 bg-white px-2.5 text-xs"
+                      />
+                      {partialBelowMin && (
+                        <p className="text-[10px] font-semibold text-rose-700">
+                          Minimum advance is {minAdvancePct}% ({formatInr(minAdvanceAmount)}).
+                        </p>
+                      )}
+                      {partialMissingDetails && (
+                        <p className="text-[10px] font-semibold text-rose-700">
+                          Customer Name, valid 10-digit Phone &amp; Due Date are required for partial bills.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* 3-Button Payment Mode Selector */}
               <div className="space-y-2.5 pt-2">
                 <p className="text-[11px] font-bold uppercase tracking-wide text-[#78716C]">
@@ -941,8 +1344,10 @@ function BillingPageContent() {
                       onClick={() => {
                         setPayMode(mode);
                         if (mode === "upi_cash") {
-                          setUpiInput(String(round2(grandTotal / 2)));
-                          setCashInput(String(round2(grandTotal - round2(grandTotal / 2))));
+                          setUpiInput(String(round2(effectiveTargetPay / 2)));
+                          setCashInput(
+                            String(round2(effectiveTargetPay - round2(effectiveTargetPay / 2)))
+                          );
                         }
                       }}
                       className={`min-h-[48px] rounded-xl border text-xs font-bold transition ${
@@ -956,7 +1361,18 @@ function BillingPageContent() {
                   ))}
                 </div>
 
-                {payMode === "cash" && grandTotal > 0 && (
+                {splitUpi > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUpiQr(true)}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    Show Dynamic UPI QR · {formatInr(splitUpi)}
+                  </button>
+                )}
+
+                {payMode === "cash" && effectiveTargetPay > 0 && (
                   <div className="rounded-xl bg-[#FAF7F2] p-3 text-xs space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[#78716C]">Cash Tendered (optional)</span>
@@ -964,14 +1380,14 @@ function BillingPageContent() {
                         type="number"
                         value={cashTendered}
                         onChange={(e) => setCashTendered(e.target.value)}
-                        placeholder={String(grandTotal)}
+                        placeholder={String(effectiveTargetPay)}
                         className="h-8 w-24 rounded-lg border border-[#E6DDD0] bg-white px-2 text-right font-mono"
                       />
                     </div>
-                    {Number(cashTendered) > grandTotal && (
+                    {Number(cashTendered) > effectiveTargetPay && (
                       <div className="flex justify-between font-bold text-emerald-800">
                         <span>Change Due</span>
-                        <span>{formatInr(Number(cashTendered) - grandTotal)}</span>
+                        <span>{formatInr(Number(cashTendered) - effectiveTargetPay)}</span>
                       </div>
                     )}
                   </div>
@@ -1028,12 +1444,14 @@ function BillingPageContent() {
 
               <button
                 type="button"
-                disabled={busy || cart.length === 0 || !splitValid}
+                disabled={checkoutDisabled}
                 onClick={() => void handleCheckout()}
                 className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#B45309] text-sm font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                Complete Bill · {formatInr(grandTotal)}
+                {canPartial && isPartialPayment && partialBalanceDue > 0.01
+                  ? `Record Advance · ${formatInr(partialTotalPaid)} (${formatInr(partialBalanceDue)} Due)`
+                  : `Complete Bill · ${formatInr(grandTotal)}`}
               </button>
             </div>
           </div>
@@ -1041,42 +1459,105 @@ function BillingPageContent() {
       )}
 
       {/* Bill Completed Modal */}
-      {completedBill && !showUnclipModal && (
+      {completedBill && !showUnclipModal && !showReceiptSlip && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md space-y-4 rounded-3xl border border-[#E6DDD0] bg-white p-6 text-center shadow-xl">
-            <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
+            {completedBill.balance_due > 0.01 ? (
+              <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold uppercase tracking-wide text-amber-900">
+                <Clock className="h-3.5 w-3.5" />
+                Advance Received · {formatInr(completedBill.balance_due)} Due
+              </div>
+            ) : (
+              <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-xs font-bold uppercase tracking-wide text-emerald-800">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Paid in Full
+              </div>
+            )}
+
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-                Bill Completed
+              <p className="font-mono text-2xl font-bold text-[#1C1917]">
+                {completedBill.transaction_id || completedBill.invoice_number}
               </p>
-              <p className="mt-1 font-mono text-2xl font-bold text-[#1C1917]">
-                {completedBill.transaction_id}
+              <p className="mt-1 text-sm font-bold text-[#1C1917] tabular-nums">
+                Total: {formatInr(completedBill.grand_total)}
+                {completedBill.balance_due > 0.01 && (
+                  <span className="ml-2 text-emerald-700">
+                    · Paid: {formatInr(completedBill.amount_paid)}
+                  </span>
+                )}
               </p>
-              <p className="mt-1 text-sm font-bold text-[#B45309] tabular-nums">
-                {formatInr(completedBill.grand_total)}
-              </p>
+              {completedBill.balance_due > 0.01 && completedBill.due_at && (
+                <p className="mt-1 text-xs font-semibold text-amber-900">
+                  Due by: {formatIstDateTimeShort(completedBill.due_at)}
+                </p>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <Link
-                href={completedBill.receipt_url}
-                target="_blank"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1C1917] text-xs font-semibold text-white"
-              >
-                <Printer className="h-4 w-4" /> Print 80mm
-              </Link>
+            {!completedBill.customer_phone && (
+              <div className="text-left">
+                <label className="text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
+                  WhatsApp Mobile (for walk-in customer)
+                </label>
+                <input
+                  type="tel"
+                  value={waPhoneOverride}
+                  onChange={(e) => setWaPhoneOverride(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-[#E6DDD0] px-3 font-mono text-xs"
+                />
+              </div>
+            )}
+
+            <div className="space-y-2">
               <a
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Thank you for shopping at Varnam! Transaction ID: ${completedBill.transaction_id} · Total: ${formatInr(
-                    completedBill.grand_total
-                  )}. Receipt: ${typeof window !== "undefined" ? window.location.origin : ""}${completedBill.receipt_url}`
-                )}`}
+                href={buildWhatsAppBillUrl({
+                  phone: waPhoneOverride || completedBill.customer_phone || "",
+                  shopName: billingConfig.shop_name || user?.shopCode || "Boutique",
+                  invoiceNumber: completedBill.invoice_number || completedBill.transaction_id,
+                  billedAtIst: formatIstDateTimeShort(completedBill.slip.billedAt),
+                  grandTotal: completedBill.grand_total,
+                  amountPaid: completedBill.amount_paid,
+                  balanceDue: completedBill.balance_due,
+                  dueAtIst: completedBill.due_at
+                    ? formatIstDateTimeShort(completedBill.due_at)
+                    : null,
+                  receiptUrl: `${typeof window !== "undefined" ? window.location.origin : ""}${completedBill.receipt_url}`,
+                  mode: "receipt",
+                })}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-semibold text-white"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
               >
-                <Share2 className="h-4 w-4" /> WhatsApp
+                <Share2 className="h-4 w-4" /> Send Bill on WhatsApp
               </a>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptSlip(true)}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#1C1917] text-xs font-semibold text-white"
+                >
+                  <Printer className="h-4 w-4" /> Print Thermal Slip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `${typeof window !== "undefined" ? window.location.origin : ""}${completedBill.receipt_url}`;
+                    void navigator.clipboard.writeText(url).then(() => {
+                      setCopiedReceipt(true);
+                      pushToast("Receipt link copied!");
+                      setTimeout(() => setCopiedReceipt(false), 1800);
+                    });
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] text-xs font-semibold text-[#1C1917]"
+                >
+                  {copiedReceipt ? (
+                    <Check className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                  {copiedReceipt ? "Copied!" : "Copy Receipt Link"}
+                </button>
+              </div>
             </div>
 
             {completedBill.pending_tags.length > 0 && (
@@ -1093,6 +1574,7 @@ function BillingPageContent() {
               type="button"
               onClick={() => {
                 setCompletedBill(null);
+                setShowReceiptSlip(false);
                 scanInputRef.current?.focus();
               }}
               className="min-h-[42px] w-full rounded-xl border border-[#E6DDD0] text-xs font-semibold text-[#1C1917]"
@@ -1102,6 +1584,24 @@ function BillingPageContent() {
           </div>
         </div>
       )}
+
+      {showReceiptSlip && completedBill && (
+        <ThermalReceiptSlip
+          asModal
+          data={completedBill.slip}
+          paperWidth={billingConfig.receipt_paper_width || "80mm"}
+          onClose={() => setShowReceiptSlip(false)}
+        />
+      )}
+
+      <UpiQrModal
+        open={showUpiQr}
+        onClose={() => setShowUpiQr(false)}
+        upiId={billingConfig.upi_id || ""}
+        shopName={billingConfig.shop_name || user?.shopCode || "Boutique"}
+        amount={splitUpi}
+        note={isPartialPayment ? "Advance Payment" : "Boutique Bill"}
+      />
 
       {showUnclipModal && completedBill && (
         <PostBillUnclipModal

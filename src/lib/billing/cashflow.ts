@@ -72,7 +72,7 @@ async function fetchAllInvoices(
     const { data, error } = await admin
       .from("invoices")
       .select(
-        "id, transaction_id, invoice_number, public_token, customer_name, customer_phone, is_walk_in, payment_mode, discount_amount, grand_total, status, created_at, invoice_items(id), invoice_payments(method, amount)"
+        "id, transaction_id, invoice_number, public_token, customer_name, customer_phone, is_walk_in, payment_mode, payment_status, discount_amount, grand_total, amount_paid, balance_due, status, created_at, invoice_items(id), invoice_payments(method, amount, paid_at, is_settlement)"
       )
       .eq("shop_id", shopId)
       .gte("created_at", fromIso)
@@ -87,6 +87,59 @@ async function fetchAllInvoices(
     if (batch.length < PAGE_SIZE) break;
   }
   return rows;
+}
+
+async function fetchAllPaymentsInWindow(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  shopId: string,
+  fromIso: string,
+  toIso: string
+) {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await admin
+      .from("invoice_payments")
+      .select(
+        "id, invoice_id, method, amount, paid_at, is_settlement, invoices!inner(shop_id, status, payment_mode)"
+      )
+      .eq("invoices.shop_id", shopId)
+      .neq("invoices.status", "voided")
+      .gte("paid_at", fromIso)
+      .lte("paid_at", toIso)
+      .order("paid_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw new Error(error.message);
+    const batch = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+async function fetchOutstandingDuesTotal(
+  admin: ReturnType<typeof createAdminSupabaseClient>,
+  shopId: string
+): Promise<number> {
+  let total = 0;
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await admin
+      .from("invoices")
+      .select("balance_due")
+      .eq("shop_id", shopId)
+      .gt("balance_due", 0)
+      .neq("status", "voided")
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw new Error(error.message);
+    const batch = (data ?? []) as Array<{ balance_due: number | null }>;
+    for (const row of batch) {
+      total += Number(row.balance_due ?? 0);
+    }
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return Math.round(total * 100) / 100;
 }
 
 async function fetchAllReturns(
@@ -126,15 +179,20 @@ export async function computeShopCashflow(params: {
   const modeFilter = (params.paymentMode || "all").toLowerCase();
   const admin = createAdminSupabaseClient();
 
-  const [invoices, returns] = await Promise.all([
+  const [invoices, returns, windowPayments, totalOutstandingDues] = await Promise.all([
     fetchAllInvoices(admin, params.shopId, range.fromIso, range.toIso),
     fetchAllReturns(admin, params.shopId, range.fromIso, range.toIso),
+    fetchAllPaymentsInWindow(admin, params.shopId, range.fromIso, range.toIso),
+    fetchOutstandingDuesTotal(admin, params.shopId),
   ]);
 
   let grossTotal = 0;
+  let billedSalesTotal = 0;
+  let newDuesCreated = 0;
   let grossCash = 0;
   let grossUpi = 0;
   let grossOther = 0;
+  let collectedToday = 0;
   let totalDiscounts = 0;
 
   const bucketMap = new Map<
@@ -187,19 +245,17 @@ export async function computeShopCashflow(params: {
     if (modeFilter !== "all" && derivedMode !== modeFilter) continue;
 
     const gt = Number(inv.grand_total ?? 0);
+    const bal = Math.max(0, Number(inv.balance_due ?? 0));
     const disc = Number(inv.discount_amount ?? 0);
     grossTotal += gt;
-    grossCash += cashAmt;
-    grossUpi += upiAmt;
-    grossOther += otherAmt;
+    billedSalesTotal += gt;
+    newDuesCreated += bal;
     totalDiscounts += disc;
 
     const istDate = formatIstDate(new Date(inv.created_at as string));
     const bucketKey = range.bucketByMonth ? istDate.slice(0, 7) : istDate;
     const b = ensureBucket(bucketKey);
     b.bills += 1;
-    b.cash_in += cashAmt;
-    b.upi_in += upiAmt;
     b.net_flow += gt;
 
     ledger.push({
@@ -219,6 +275,37 @@ export async function computeShopCashflow(params: {
       net_total: gt,
       status: inv.status as string,
     });
+  }
+
+  // Count actual cash/UPI/other drawer collections by paid_at (includes balance settlements)
+  for (const pay of windowPayments) {
+    const amt = Number(pay.amount ?? 0);
+    const method = String(pay.method || "").toLowerCase();
+    const invRel = pay.invoices as
+      | { payment_mode?: string | null }
+      | Array<{ payment_mode?: string | null }>
+      | null;
+    const invObj = Array.isArray(invRel) ? invRel[0] : invRel;
+    const invMode = String(invObj?.payment_mode || "").toLowerCase();
+
+    if (modeFilter !== "all") {
+      if (modeFilter === "upi_cash") {
+        if (method !== "cash" && method !== "upi") continue;
+      } else if (method !== modeFilter && invMode !== modeFilter) {
+        continue;
+      }
+    }
+
+    collectedToday += amt;
+    if (method === "cash") grossCash += amt;
+    else if (method === "upi") grossUpi += amt;
+    else grossOther += amt;
+
+    const istDate = formatIstDate(new Date(pay.paid_at as string));
+    const bucketKey = range.bucketByMonth ? istDate.slice(0, 7) : istDate;
+    const b = ensureBucket(bucketKey);
+    if (method === "cash") b.cash_in += amt;
+    else if (method === "upi") b.upi_in += amt;
   }
 
   let refundsTotal = 0;
@@ -282,6 +369,10 @@ export async function computeShopCashflow(params: {
     },
     summary: {
       gross_total: Math.round(grossTotal * 100) / 100,
+      billed_sales_total: Math.round(billedSalesTotal * 100) / 100,
+      collected_today: Math.round(collectedToday * 100) / 100,
+      new_dues_created: Math.round(newDuesCreated * 100) / 100,
+      total_outstanding_dues: totalOutstandingDues,
       gross_cash: Math.round(grossCash * 100) / 100,
       gross_upi: Math.round(grossUpi * 100) / 100,
       gross_other: Math.round(grossOther * 100) / 100,

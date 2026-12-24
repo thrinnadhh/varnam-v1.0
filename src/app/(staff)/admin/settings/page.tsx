@@ -39,6 +39,11 @@ interface ShopSettingsDto {
   discount_pin_required?: boolean;
   auto_unclip_on_checkout?: boolean;
   receipt_footer?: string | null;
+  receipt_paper_width?: "58mm" | "80mm" | "a4";
+  shop_state_code?: string | null;
+  allow_partial_payments?: boolean;
+  partial_payment_min_pct?: number;
+  default_due_days?: number;
   whatsapp_template?: string | null;
   low_qr_threshold?: number;
   require_price_approval?: boolean;
@@ -47,6 +52,45 @@ interface ShopSettingsDto {
   auto_lock_minutes?: number;
   alert_prefs?: ShopAlertPrefs;
 }
+
+const GST_STATE_CODES: Array<[string, string]> = [
+  ["01", "01 - Jammu & Kashmir"],
+  ["02", "02 - Himachal Pradesh"],
+  ["03", "03 - Punjab"],
+  ["04", "04 - Chandigarh"],
+  ["05", "05 - Uttarakhand"],
+  ["06", "06 - Haryana"],
+  ["07", "07 - Delhi"],
+  ["08", "08 - Rajasthan"],
+  ["09", "09 - Uttar Pradesh"],
+  ["10", "10 - Bihar"],
+  ["11", "11 - Sikkim"],
+  ["12", "12 - Arunachal Pradesh"],
+  ["13", "13 - Nagaland"],
+  ["14", "14 - Manipur"],
+  ["15", "15 - Mizoram"],
+  ["16", "16 - Tripura"],
+  ["17", "17 - Meghalaya"],
+  ["18", "18 - Assam"],
+  ["19", "19 - West Bengal"],
+  ["20", "20 - Jharkhand"],
+  ["21", "21 - Odisha"],
+  ["22", "22 - Chhattisgarh"],
+  ["23", "23 - Madhya Pradesh"],
+  ["24", "24 - Gujarat"],
+  ["26", "26 - Dadra & Nagar Haveli and Daman & Diu"],
+  ["27", "27 - Maharashtra"],
+  ["29", "29 - Karnataka"],
+  ["30", "30 - Goa"],
+  ["31", "31 - Lakshadweep"],
+  ["32", "32 - Kerala"],
+  ["33", "33 - Tamil Nadu"],
+  ["34", "34 - Puducherry"],
+  ["35", "35 - Andaman & Nicobar Islands"],
+  ["36", "36 - Telangana"],
+  ["37", "37 - Andhra Pradesh"],
+  ["38", "38 - Ladakh"],
+];
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: typeof Palette }> = [
   { id: "theme", label: "Theme & Typography", icon: Palette },
@@ -87,6 +131,11 @@ function AdminSettingsInner() {
   const [discountPinRequired, setDiscountPinRequired] = useState(true);
   const [autoUnclipOnCheckout, setAutoUnclipOnCheckout] = useState(true);
   const [receiptFooter, setReceiptFooter] = useState("");
+  const [receiptPaperWidth, setReceiptPaperWidth] = useState<"58mm" | "80mm" | "a4">("80mm");
+  const [shopStateCode, setShopStateCode] = useState("");
+  const [allowPartialPayments, setAllowPartialPayments] = useState(false);
+  const [partialPaymentMinPct, setPartialPaymentMinPct] = useState("0");
+  const [defaultDueDays, setDefaultDueDays] = useState("7");
   const [whatsappTemplate, setWhatsappTemplate] = useState("");
 
   // QR & Inventory Rules
@@ -128,6 +177,11 @@ function AdminSettingsInner() {
       setDiscountPinRequired(Boolean(s.discount_pin_required ?? true));
       setAutoUnclipOnCheckout(Boolean(s.auto_unclip_on_checkout ?? true));
       setReceiptFooter(s.receipt_footer ?? "");
+      setReceiptPaperWidth(s.receipt_paper_width ?? "80mm");
+      setShopStateCode(s.shop_state_code ?? "");
+      setAllowPartialPayments(Boolean(s.allow_partial_payments ?? false));
+      setPartialPaymentMinPct(String(s.partial_payment_min_pct ?? 0));
+      setDefaultDueDays(String(s.default_due_days ?? 7));
       setWhatsappTemplate(s.whatsapp_template ?? "");
       setLowQrThreshold(String(s.low_qr_threshold ?? 20));
       setRequirePriceApproval(Boolean(s.require_price_approval ?? true));
@@ -187,6 +241,16 @@ function AdminSettingsInner() {
       setError("Low QR tag threshold must be a whole number between 1 and 500.");
       return;
     }
+    const minPctNum = Number(partialPaymentMinPct);
+    if (isOwner && (!Number.isFinite(minPctNum) || minPctNum < 0 || minPctNum > 100)) {
+      setError("Minimum advance % must be between 0 and 100.");
+      return;
+    }
+    const dueDaysNum = Number(defaultDueDays);
+    if (isOwner && (!Number.isInteger(dueDaysNum) || dueDaysNum < 1 || dueDaysNum > 90)) {
+      setError("Default due window must be a whole number between 1 and 90 days.");
+      return;
+    }
 
     setSaving(true);
     setMsg(null);
@@ -204,6 +268,8 @@ function AdminSettingsInner() {
           is_tax_inclusive: isTaxInclusive,
           auto_unclip_on_checkout: autoUnclipOnCheckout,
           receipt_footer: receiptFooter || null,
+          receipt_paper_width: receiptPaperWidth,
+          shop_state_code: shopStateCode || null,
           whatsapp_template: whatsappTemplate || null,
           low_qr_threshold: thresholdNum,
           require_salesperson_on_bill: requireSalespersonOnBill,
@@ -214,6 +280,9 @@ function AdminSettingsInner() {
                 upi_id: upiId || null,
                 gstin: gstin || null,
                 billing_mode: billingMode,
+                allow_partial_payments: allowPartialPayments,
+                partial_payment_min_pct: minPctNum,
+                default_due_days: dueDaysNum,
                 max_discount_pct: discountNum,
                 discount_pin_required: discountPinRequired,
                 require_price_approval: requirePriceApproval,
@@ -379,6 +448,36 @@ function AdminSettingsInner() {
                 </div>
               </div>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="font-semibold">Receipt Printer Format</label>
+                  <select
+                    value={receiptPaperWidth}
+                    onChange={(e) => setReceiptPaperWidth(e.target.value as "58mm" | "80mm" | "a4")}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3"
+                  >
+                    <option value="58mm">58mm Thermal</option>
+                    <option value="80mm">80mm Thermal</option>
+                    <option value="a4">A4 Standard</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold">Shop State Code (GST)</label>
+                  <select
+                    value={shopStateCode}
+                    onChange={(e) => setShopStateCode(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono"
+                  >
+                    <option value="">— Select State Code —</option>
+                    {GST_STATE_CODES.map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-6 pt-1">
                 <label className="inline-flex items-center gap-2 font-medium">
                   <input type="checkbox" checked={showPublicPrices} onChange={(e) => setShowPublicPrices(e.target.checked)} />
@@ -430,6 +529,69 @@ function AdminSettingsInner() {
                   <input type="checkbox" checked={requireSalespersonOnBill} onChange={(e) => setRequireSalespersonOnBill(e.target.checked)} />
                   Require Salesperson selection before completing bill
                 </label>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#1C1917]">
+                      Partial / Advance Payments
+                    </h3>
+                    <p className="text-[11px] text-[#78716C]">
+                      Allow customers to pay an advance now and settle the balance later.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                    Owner Only
+                  </span>
+                </div>
+
+                <label className={`flex items-center gap-2 font-semibold ${!isOwner ? "opacity-60" : ""}`}>
+                  <input
+                    type="checkbox"
+                    disabled={!isOwner}
+                    checked={allowPartialPayments}
+                    onChange={(e) => setAllowPartialPayments(e.target.checked)}
+                  />
+                  Allow Partial / Advance Payments
+                </label>
+
+                {allowPartialPayments && (
+                  <div className="grid gap-3 sm:grid-cols-2 pt-1">
+                    <div>
+                      <label className="font-semibold">Minimum Advance (%)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="1"
+                        disabled={!isOwner}
+                        value={partialPaymentMinPct}
+                        onChange={(e) => setPartialPaymentMinPct(e.target.value)}
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
+                      />
+                      <p className="mt-1 text-[10px] text-[var(--muted)]">
+                        0–100%. Customers must pay at least this % upfront.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="font-semibold">Default Due Window (Days)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        step="1"
+                        disabled={!isOwner}
+                        value={defaultDueDays}
+                        onChange={(e) => setDefaultDueDays(e.target.value)}
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--card-border)] bg-white px-3 font-mono disabled:bg-neutral-100 disabled:opacity-70"
+                      />
+                      <p className="mt-1 text-[10px] text-[var(--muted)]">
+                        Default balance due date at checkout (1–90 days).
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

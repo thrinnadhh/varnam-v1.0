@@ -25,6 +25,10 @@ const checkoutV2Schema = z.object({
   customer_gstin: z.string().trim().max(24).nullable().optional(),
   customer_notes: z.string().trim().max(240).nullable().optional(),
   is_walk_in: z.boolean().optional(),
+  due_at: z.string().trim().max(64).nullable().optional(),
+  payment_note: z.string().trim().max(240).nullable().optional(),
+  supply_type: z.enum(["intra_state", "inter_state"]).optional(),
+  allow_empty_payments: z.boolean().optional(),
   discount_type: z.enum(["flat", "percent"]).optional(),
   discount_value: z.number().min(0).optional(),
   discount_amount: z.number().min(0).default(0),
@@ -54,8 +58,11 @@ const checkoutV2Schema = z.object({
         reference_note: z.string().trim().max(120).optional(),
       })
     )
-    .min(1),
-});
+    .default([]),
+}).refine(
+  (d) => d.payments.length > 0 || d.allow_empty_payments === true,
+  { message: "At least one payment entry is required unless allow_empty_payments is true.", path: ["payments"] }
+);
 
 export async function POST(req: Request) {
   const guard = await requireStaffAccess(req, "billing:checkout");
@@ -169,12 +176,18 @@ export async function POST(req: Request) {
       }
     }
 
+    const collectedByName =
+      (typeof access.user.user_metadata?.full_name === "string" && access.user.user_metadata.full_name.trim()) ||
+      access.user.email ||
+      access.role;
+
     const { data, error } = await admin.rpc("create_checkout_invoice", {
       p_shop_id: access.shopId,
       p_payload: {
         ...parsed.data,
         branch_id: access.branchId ?? access.shopId,
         bill_discount_amount: parsed.data.discount_amount,
+        collected_by_name: collectedByName,
       },
       p_actor_id: access.user.id,
       p_discount_override_verified: discountOverrideVerified,
@@ -182,6 +195,50 @@ export async function POST(req: Request) {
 
     if (error) {
       const rawMsg = error.message || "Checkout failed";
+      if (rawMsg.includes("PARTIAL_PAYMENTS_DISABLED")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "PARTIAL_PAYMENTS_DISABLED",
+              message: "Partial or advance payments are disabled for this shop.",
+            },
+          },
+          { status: 403 }
+        );
+      }
+      if (rawMsg.includes("CUSTOMER_DETAILS_REQUIRED_FOR_PARTIAL")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "CUSTOMER_DETAILS_REQUIRED_FOR_PARTIAL",
+              message: "Customer name and valid 10-digit phone number are required for partial/credit bills.",
+            },
+          },
+          { status: 400 }
+        );
+      }
+      if (rawMsg.includes("DUE_DATE_REQUIRED_FOR_PARTIAL")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "DUE_DATE_REQUIRED_FOR_PARTIAL",
+              message: "A valid due date & time is required for partial/credit bills.",
+            },
+          },
+          { status: 400 }
+        );
+      }
+      if (rawMsg.includes("MINIMUM_ADVANCE_REQUIRED")) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "MINIMUM_ADVANCE_REQUIRED",
+              message: "Advance payment is below the shop's minimum required percentage.",
+            },
+          },
+          { status: 400 }
+        );
+      }
       if (rawMsg.includes("DISCOUNT_PIN_REQUIRED")) {
         return NextResponse.json(
           {

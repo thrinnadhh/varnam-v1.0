@@ -410,7 +410,7 @@ export async function fetchPublicReceipt(publicToken: string): Promise<PublicRec
   const { data: invoice } = await admin
     .from("invoices")
     .select(
-      "id, shop_id, transaction_id, invoice_number, invoice_type, customer_name, customer_phone, customer_email, subtotal, discount_amount, tax_amount, grand_total, status, created_at"
+      "id, shop_id, transaction_id, invoice_number, invoice_type, customer_name, customer_phone, customer_email, subtotal, discount_amount, tax_amount, grand_total, amount_paid, balance_due, payment_status, due_at, settled_at, payment_note, supply_type, status, created_at"
     )
     .eq("public_token", publicToken)
     .maybeSingle();
@@ -420,26 +420,44 @@ export async function fetchPublicReceipt(publicToken: string): Promise<PublicRec
   const [{ data: shop }, { data: items }, { data: payments }] = await Promise.all([
     admin
       .from("shops")
-      .select("shop_code, name, phone, address, gstin, billing_mode")
+      .select("shop_code, name, phone, address, gstin, billing_mode, upi_id, receipt_footer")
       .eq("id", invoice.shop_id)
       .single(),
     admin
       .from("invoice_items")
       .select(
-        "id, variant_id, description_snapshot, size_snapshot, hsn_snapshot, tag_code_snapshot, qty, unit_price, discount_amount, tax_rate, tax_amount, line_total, line_status"
+        "id, variant_id, description_snapshot, size_snapshot, hsn_code, hsn_snapshot, tag_code_snapshot, qty, unit_price, discount_amount, tax_rate, tax_amount, cgst_amount, sgst_amount, igst_amount, line_total, line_status"
       )
       .eq("invoice_id", invoice.id),
     admin
       .from("invoice_payments")
-      .select("method, amount, reference_note")
-      .eq("invoice_id", invoice.id),
+      .select("method, amount, reference_note, paid_at, is_settlement")
+      .eq("invoice_id", invoice.id)
+      .order("paid_at", { ascending: true }),
   ]);
 
   if (!shop) return null;
 
-  const maskedEmail = maskEmail((invoice as { customer_email?: string | null }).customer_email);
-  const publicInvoice: PublicReceiptResponse["invoice"] & { customer_email?: string | null } = {
-    transaction_id: (invoice as { transaction_id?: string }).transaction_id ?? invoice.invoice_number,
+  const invAny = invoice as Record<string, unknown>;
+  const maskedEmail = maskEmail(invAny.customer_email as string | null | undefined);
+  const grandTotal = Number(invoice.grand_total);
+  const balanceDue = Number(invAny.balance_due ?? 0);
+  const amountPaid =
+    invAny.amount_paid !== undefined && invAny.amount_paid !== null
+      ? Number(invAny.amount_paid)
+      : Math.max(0, grandTotal - balanceDue);
+
+  const publicInvoice: PublicReceiptResponse["invoice"] & {
+    customer_email?: string | null;
+    payment_status?: string;
+    amount_paid?: number;
+    balance_due?: number;
+    due_at?: string | null;
+    settled_at?: string | null;
+    payment_note?: string | null;
+    supply_type?: string | null;
+  } = {
+    transaction_id: (invAny.transaction_id as string | undefined) ?? invoice.invoice_number,
     invoice_number: invoice.invoice_number,
     invoice_type: invoice.invoice_type,
     customer_name: invoice.customer_name,
@@ -448,25 +466,51 @@ export async function fetchPublicReceipt(publicToken: string): Promise<PublicRec
     subtotal: Number(invoice.subtotal),
     discount_amount: Number(invoice.discount_amount),
     tax_amount: Number(invoice.tax_amount),
-    grand_total: Number(invoice.grand_total),
+    grand_total: grandTotal,
+    amount_paid: amountPaid,
+    balance_due: balanceDue,
+    payment_status: (invAny.payment_status as string | undefined) ?? (balanceDue > 0 ? "partial" : "paid"),
+    due_at: (invAny.due_at as string | null | undefined) ?? null,
+    settled_at: (invAny.settled_at as string | null | undefined) ?? null,
+    payment_note: (invAny.payment_note as string | null | undefined) ?? null,
+    supply_type: (invAny.supply_type as string | null | undefined) ?? "intra_state",
     status: invoice.status,
     created_at: invoice.created_at,
   };
 
+  const paymentHistory = (payments ?? []).map((p) => {
+    const pAny = p as Record<string, unknown>;
+    return {
+      paid_at: (pAny.paid_at as string | null | undefined) ?? invoice.created_at,
+      method: String(p.method),
+      amount: Number(p.amount),
+      is_settlement: Boolean(pAny.is_settlement),
+    };
+  });
+
   return {
     shop: shop as PublicReceiptResponse["shop"],
     invoice: publicInvoice,
-    items: (items ?? []).map((it) => ({
-      ...it,
-      unit_price: Number(it.unit_price),
-      discount_amount: Number(it.discount_amount),
-      tax_rate: Number(it.tax_rate),
-      tax_amount: Number(it.tax_amount),
-      line_total: Number(it.line_total),
-    })),
+    items: (items ?? []).map((it) => {
+      const itAny = it as Record<string, unknown>;
+      return {
+        ...it,
+        hsn_code: (itAny.hsn_code as string | null | undefined) ?? it.hsn_snapshot ?? null,
+        unit_price: Number(it.unit_price),
+        discount_amount: Number(it.discount_amount),
+        tax_rate: Number(it.tax_rate),
+        tax_amount: Number(it.tax_amount),
+        cgst_amount: Number(itAny.cgst_amount ?? 0),
+        sgst_amount: Number(itAny.sgst_amount ?? 0),
+        igst_amount: Number(itAny.igst_amount ?? 0),
+        line_total: Number(it.line_total),
+      };
+    }),
     payments: (payments ?? []).map((p) => ({
-      ...p,
+      method: p.method,
       amount: Number(p.amount),
+      reference_note: p.reference_note,
     })),
-  };
+    payment_history: paymentHistory,
+  } as PublicReceiptResponse;
 }

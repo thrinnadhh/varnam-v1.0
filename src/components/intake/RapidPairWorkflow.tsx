@@ -5,6 +5,7 @@ import { useStaffSession } from "@/hooks/useStaffSession";
 import { hasPermission } from "@/lib/rbac/permissions";
 import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy } from "lucide-react";
 import { compressImageFile } from "@/lib/image-compress";
+import { APPAREL_HSN_PRESETS, suggestApparelGstRate } from "@/lib/gst-hsn";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
 import type { DressGroupWithCounts } from "@/types/database";
 
@@ -39,6 +40,7 @@ export function RapidPairWorkflow({
   const [costPrice, setCostPrice] = useState("");
   const [hsnCode, setHsnCode] = useState("6204");
   const [taxRate, setTaxRate] = useState("5");
+  const [taxRateManual, setTaxRateManual] = useState(false);
 
   const [imageUrl, setImageUrl] = useState<string>("");
   const [uploading, setUploading] = useState(false);
@@ -305,7 +307,13 @@ export function RapidPairWorkflow({
               type="number"
               placeholder="Retail Price ₹"
               value={retailPrice}
-              onChange={(e) => setRetailPrice(e.target.value)}
+              onChange={(e) => {
+                const nextPrice = e.target.value;
+                setRetailPrice(nextPrice);
+                if (!taxRateManual && hsnCode.trim()) {
+                  setTaxRate(String(suggestApparelGstRate(hsnCode, Number(nextPrice || 0))));
+                }
+              }}
               className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
             />
             {canViewCost && (
@@ -317,20 +325,65 @@ export function RapidPairWorkflow({
                 className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
               />
             )}
-            <input
-              type="text"
-              placeholder="HSN (e.g. 6204)"
-              value={hsnCode}
-              onChange={(e) => setHsnCode(e.target.value)}
-              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              placeholder="GST %"
-              value={taxRate}
-              onChange={(e) => setTaxRate(e.target.value)}
-              className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
-            />
+            <div className="col-span-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  HSN Code (Sep 2025+ Apparel GST)
+                </label>
+                <div className="flex gap-1.5">
+                  <select
+                    aria-label="HSN Preset"
+                    value={APPAREL_HSN_PRESETS.some((p) => p.code === hsnCode.trim()) ? hsnCode.trim() : ""}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      if (!code) return;
+                      setHsnCode(code);
+                      setTaxRateManual(false);
+                      setTaxRate(String(suggestApparelGstRate(code, Number(retailPrice || 0))));
+                    }}
+                    className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-white px-2.5 py-2 text-xs"
+                  >
+                    <option value="">Custom HSN…</option>
+                    {APPAREL_HSN_PRESETS.map((p) => (
+                      <option key={p.code} value={p.code}>
+                        {p.code} — {p.label} ({p.category === "unstitched" ? "5% flat" : "5% ≤₹2.5k / 18%"})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="HSN"
+                    value={hsnCode}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      setHsnCode(code);
+                      if (!taxRateManual && code.trim().length >= 2) {
+                        setTaxRate(String(suggestApparelGstRate(code, Number(retailPrice || 0))));
+                      }
+                    }}
+                    className="w-20 rounded-xl border border-[var(--line)] px-2.5 py-2 font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                  GST % {taxRateManual ? "(Manual)" : "(Auto)"}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="28"
+                  step="0.5"
+                  placeholder="GST %"
+                  value={taxRate}
+                  onChange={(e) => {
+                    setTaxRate(e.target.value);
+                    setTaxRateManual(true);
+                  }}
+                  className="w-full rounded-xl border border-[var(--line)] px-3 py-2 text-xs tabular-nums"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -53,6 +53,18 @@ const patchSettingsSchema = z.object({
     .nullable()
     .or(z.literal("")),
   show_public_prices: z.boolean().optional(),
+  // Partial / Advance Payments & Thermal Print
+  allow_partial_payments: z.boolean().optional(),
+  partial_payment_min_pct: z.number().min(0).max(100).optional(),
+  default_due_days: z.number().int().min(0).max(365).optional(),
+  receipt_paper_width: z.enum(["58mm", "80mm", "a4"]).optional(),
+  shop_state_code: z
+    .string()
+    .trim()
+    .regex(/^\d{2}$/, "Shop state code must be 2 digits")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
   // Billing & Guardrails
   max_discount_pct: z.number().min(0).max(100).optional(),
   discount_pin_required: z.boolean().optional(),
@@ -93,7 +105,7 @@ const patchSettingsSchema = z.object({
 });
 
 const SELECT_COLS =
-  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
+  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, shop_state_code, receipt_paper_width, allow_partial_payments, partial_payment_min_pct, default_due_days, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
 
 export async function GET(req: Request) {
   const shopId = new URL(req.url).searchParams.get("shop_id") || "";
@@ -163,14 +175,17 @@ export async function PATCH(req: Request) {
       d.auto_lock_minutes !== undefined ||
       d.upi_id !== undefined ||
       d.gstin !== undefined ||
-      d.billing_mode !== undefined;
+      d.billing_mode !== undefined ||
+      d.allow_partial_payments !== undefined ||
+      d.partial_payment_min_pct !== undefined ||
+      d.default_due_days !== undefined;
     if (touchesOwnerOnly && guard.access.role !== "owner") {
       return NextResponse.json(
         {
           error: {
             code: "OWNER_ONLY_SETTING",
             message:
-              "Forbidden: Only the Shop Owner can modify UPI ID, GSTIN, billing mode, handover PIN, discount caps, price approval rules, or auto-lock timer.",
+              "Forbidden: Only the Shop Owner can modify UPI ID, GSTIN, billing mode, partial payment rules, handover PIN, discount caps, price approval rules, or auto-lock timer.",
           },
         },
         { status: 403 }
@@ -186,6 +201,11 @@ export async function PATCH(req: Request) {
     if (d.billing_mode !== undefined) updates.billing_mode = d.billing_mode;
     if (d.is_tax_inclusive !== undefined) updates.is_tax_inclusive = d.is_tax_inclusive;
     if (d.gstin !== undefined) updates.gstin = d.gstin ? d.gstin.toUpperCase() : null;
+    if (d.allow_partial_payments !== undefined) updates.allow_partial_payments = d.allow_partial_payments;
+    if (d.partial_payment_min_pct !== undefined) updates.partial_payment_min_pct = d.partial_payment_min_pct;
+    if (d.default_due_days !== undefined) updates.default_due_days = d.default_due_days;
+    if (d.receipt_paper_width !== undefined) updates.receipt_paper_width = d.receipt_paper_width;
+    if (d.shop_state_code !== undefined) updates.shop_state_code = d.shop_state_code || null;
     if (d.show_public_prices !== undefined) updates.show_public_prices = d.show_public_prices;
     if (d.max_discount_pct !== undefined) updates.max_discount_pct = d.max_discount_pct;
     if (d.discount_pin_required !== undefined) updates.discount_pin_required = d.discount_pin_required;
