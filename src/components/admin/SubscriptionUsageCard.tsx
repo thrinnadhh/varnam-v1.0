@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Crown, Sparkles, X } from "lucide-react";
 import { apiFetch } from "@/lib/api/client";
-import { formatBytesCompact } from "@/lib/media/compressImage";
 import { formatInr } from "@/lib/billing-math";
 
 interface PlanRow {
@@ -31,7 +30,6 @@ interface SubStatus {
   active_dresses_count: number;
   branches_count: number;
   active_staff_count: number;
-  total_storage_bytes: number;
 }
 
 export function SubscriptionUsageCard() {
@@ -127,8 +125,10 @@ export function SubscriptionUsageCard() {
             <p className="font-bold">Up to {sub.max_photos_per_dress}</p>
           </div>
           <div>
-            <span className="text-[var(--muted)]">R2 Storage</span>
-            <p className="font-bold">{formatBytesCompact(sub.total_storage_bytes)}</p>
+            <span className="text-[var(--muted)]">Dresses</span>
+            <p className="whitespace-nowrap font-bold tabular-nums">
+              {sub.active_dresses_count.toLocaleString("en-IN")} / {sub.max_active_dresses.toLocaleString("en-IN")}
+            </p>
           </div>
           <div>
             <span className="text-[var(--muted)]">Staff Seats</span>

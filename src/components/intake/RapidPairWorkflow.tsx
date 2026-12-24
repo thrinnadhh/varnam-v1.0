@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import { hasPermission } from "@/lib/rbac/permissions";
-import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy } from "lucide-react";
+import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy, X } from "lucide-react";
 import { compressImageFile } from "@/lib/image-compress";
 import { APPAREL_HSN_PRESETS, suggestApparelGstRate } from "@/lib/gst-hsn";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
 import type { DressGroupWithCounts } from "@/types/database";
+
+const MAX_PHOTOS = 4;
 
 interface TagSlot {
   qr_tag_id: string;
@@ -42,7 +44,7 @@ export function RapidPairWorkflow({
   const [taxRate, setTaxRate] = useState("5");
   const [taxRateManual, setTaxRateManual] = useState(false);
 
-  const [imageUrl, setImageUrl] = useState<string>("");
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
 
   const [slots, setSlots] = useState<TagSlot[]>([]);
@@ -98,27 +100,41 @@ export function RapidPairWorkflow({
   }
 
   async function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selected = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (selected.length === 0) return;
+
+    const remainingSlots = MAX_PHOTOS - imageUrls.length;
+    if (remainingSlots <= 0) {
+      setFeedback({ type: "err", text: `Maximum ${MAX_PHOTOS} photos allowed per dress.` });
+      return;
+    }
+
+    const toUpload = selected.slice(0, remainingSlots);
     setUploading(true);
     setFeedback(null);
     try {
-      const compressed = await compressImageFile(file, { maxWidth: 1400, quality: 0.8 });
-      const fd = new FormData();
-      fd.append("file", compressed.blob, "dress.webp");
-      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-      const data = (await res.json()) as { url?: string; error?: string | { message?: string } };
-      if (!res.ok || !data?.url) {
-        setImageUrl("");
-        setFeedback({
-          type: "err",
-          text:
-            (typeof data?.error === "object" ? data.error?.message : data?.error) ||
-            "Image upload to Cloudflare R2 failed. Please try again.",
-        });
-        return;
+      const uploaded: string[] = [];
+      for (const file of toUpload) {
+        const compressed = await compressImageFile(file, { maxWidth: 1400, quality: 0.8 });
+        const fd = new FormData();
+        fd.append("file", compressed.blob, "dress.webp");
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const data = (await res.json()) as { url?: string; error?: string | { message?: string } };
+        if (!res.ok || !data?.url) {
+          setFeedback({
+            type: "err",
+            text:
+              (typeof data?.error === "object" ? data.error?.message : data?.error) ||
+              "Image upload to Cloudflare R2 failed. Please try again.",
+          });
+          break;
+        }
+        uploaded.push(data.url);
       }
-      setImageUrl(data.url);
+      if (uploaded.length > 0) {
+        setImageUrls((prev) => [...prev, ...uploaded].slice(0, MAX_PHOTOS));
+      }
     } catch (err) {
       setFeedback({ type: "err", text: err instanceof Error ? err.message : "Upload failed" });
     } finally {
@@ -162,10 +178,10 @@ export function RapidPairWorkflow({
   }
 
   async function handleSavePair() {
-    if (!groupId || !colorLabel.trim() || !imageUrl || slots.length === 0) {
+    if (!groupId || !colorLabel.trim() || imageUrls.length === 0 || slots.length === 0) {
       setFeedback({
         type: "err",
-        text: "Select a group, upload a photo, enter color label, and scan at least 1 available QR tag.",
+        text: "Select a group, upload at least 1 photo, enter color label, and scan at least 1 available QR tag.",
       });
       return;
     }
@@ -178,7 +194,7 @@ export function RapidPairWorkflow({
         body: JSON.stringify({
           group_id: groupId,
           color_label: colorLabel.trim(),
-          image_urls: [imageUrl],
+          image_urls: imageUrls,
           retail_price: Number(retailPrice || 0),
           cost_price: costPrice ? Number(costPrice) : null,
           hsn_code: hsnCode.trim() || null,
@@ -199,7 +215,7 @@ export function RapidPairWorkflow({
       });
       setSlots([]);
       setColorLabel("");
-      setImageUrl("");
+      setImageUrls([]);
       onGroupCreated();
     } catch (err) {
       setFeedback({ type: "err", text: err instanceof Error ? err.message : "Save failed" });
@@ -274,28 +290,59 @@ export function RapidPairWorkflow({
 
       {/* Photo & Design Details */}
       <div className="rounded-2xl border border-[var(--line)] bg-white p-4 space-y-3">
-        <label className="text-xs font-semibold text-[var(--ink)]">2. Dress Photo &amp; Details</label>
-        <div className="flex items-start gap-4">
-          <label className="flex h-28 w-24 shrink-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-[var(--line)] bg-[var(--bg)] text-center text-[11px] text-[var(--muted)] hover:border-[var(--accent)]">
-            {uploading ? (
-              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
-            ) : imageUrl ? (
-              <img src={imageUrl} alt="Preview" className="h-full w-full object-cover" />
-            ) : (
-              <>
-                <Camera className="h-5 w-5 mb-1 text-[var(--accent)]" />
-                Snap / Upload
-              </>
-            )}
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handlePhotoSelect}
-              className="hidden"
-            />
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-semibold text-[var(--ink)]">
+            2. Dress Photos &amp; Details ({imageUrls.length}/{MAX_PHOTOS})
           </label>
-          <div className="grid flex-1 grid-cols-2 gap-2">
+          <span className="text-[11px] text-[var(--muted)]">Upload up to {MAX_PHOTOS} photos</span>
+        </div>
+
+        {/* Up to 4 Photo Thumbnails (upload one at a time or multiple) */}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {imageUrls.map((url, idx) => (
+            <div
+              key={`${url}-${idx}`}
+              className="group relative aspect-[3/4] overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--bg)]"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={url} alt={`Dress photo ${idx + 1}`} className="h-full w-full object-cover" />
+              <span className="absolute left-1.5 top-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">
+                {idx === 0 ? "Cover" : `#${idx + 1}`}
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove photo ${idx + 1}`}
+                onClick={() => setImageUrls((prev) => prev.filter((_, i) => i !== idx))}
+                className="absolute right-1.5 top-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white hover:bg-rose-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+
+          {imageUrls.length < MAX_PHOTOS && (
+            <label className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[var(--line)] bg-[var(--bg)] p-2 text-center text-[11px] font-medium text-[var(--muted)] hover:border-[var(--accent)]">
+              {uploading ? (
+                <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+              ) : (
+                <>
+                  <Camera className="h-5 w-5 text-[var(--accent)]" />
+                  <span>{imageUrls.length === 0 ? "Snap / Upload" : `+ Add Photo (${imageUrls.length}/${MAX_PHOTOS})`}</span>
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={uploading}
+                onChange={handlePhotoSelect}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
               placeholder="Color label (e.g. Mustard Floral)"
@@ -385,7 +432,6 @@ export function RapidPairWorkflow({
               </div>
             </div>
           </div>
-        </div>
       </div>
 
       {/* Scan Tags (Clone × N Pieces) */}

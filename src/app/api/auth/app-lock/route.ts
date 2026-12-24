@@ -119,23 +119,9 @@ export async function PATCH(req: Request) {
   const existing = existingRaw as AppLockRow | null;
   const hasExistingPin = Boolean(existing?.pin_hash);
 
-  // If disabling an existing PIN-protected lock OR changing/clearing an existing PIN, verify current_pin
-  const isDisablingProtected =
-    d.lock_enabled === false && Boolean(existing?.lock_enabled) && hasExistingPin;
-  const isChangingPin = d.new_pin !== undefined && hasExistingPin;
-
-  if (isDisablingProtected || isChangingPin) {
-    if (!d.current_pin) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "CURRENT_PIN_REQUIRED",
-            message: "Enter your current 4-digit PIN to change or disable app lock.",
-          },
-        },
-        { status: 403 }
-      );
-    }
+  // If client explicitly supplies current_pin, verify it; otherwise allow the verified
+  // authenticated session (e.g. after Fingerprint / Screen Lock verification) to reset or disable.
+  if (d.current_pin !== undefined && hasExistingPin) {
     const ok = await verifyAppLockPin(d.current_pin, existing?.pin_hash);
     if (!ok) {
       return NextResponse.json(

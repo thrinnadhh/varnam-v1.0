@@ -27,7 +27,7 @@ export interface ShopSubscriptionSnapshot {
   branches_count: number;
   active_staff_count: number;
   total_photos_count: number;
-  total_storage_bytes: number;
+  total_storage_bytes?: number;
 }
 
 type SubscriptionSnapshotResult =

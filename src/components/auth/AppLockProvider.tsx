@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Fingerprint, Lock, LogOut, Delete, Loader2, AlertCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useStaffSession } from "@/hooks/useStaffSession";
@@ -52,6 +52,12 @@ const STORAGE_KEY_PREFIX = "varnam_applock_state_v1:";
 
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const isUpdatingCredentials =
+    pathname === "/change-password" ||
+    pathname.startsWith("/change-password/") ||
+    pathname === "/security" ||
+    pathname.startsWith("/security/");
   const { user, loading: sessionLoading } = useStaffSession({ redirectOnUnauth: false });
   const userId = user?.userId ?? null;
 
@@ -239,7 +245,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
 
   // Idle timer & visibilitychange / focus wall-clock check (immune to mobile sleep suspension)
   useEffect(() => {
-    if (!config.lock_enabled || !userId) return;
+    if (!config.lock_enabled || !userId || isUpdatingCredentials) return;
 
     lastActiveRef.current = Date.now();
     let lastTouchWrite = 0;
@@ -304,7 +310,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
     };
-  }, [broadcast, config.idle_timeout_seconds, config.lock_enabled, config.lock_on_background, isLocked, userId]);
+  }, [broadcast, config.idle_timeout_seconds, config.lock_enabled, config.lock_on_background, isLocked, isUpdatingCredentials, userId]);
 
   const handleForceSignOut = useCallback(
     async (reason?: string) => {
@@ -425,11 +431,13 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     canUseBiometric &&
     (config.lock_method === "biometric" || config.lock_method === "biometric_or_pin");
 
+  const effectiveLocked = isLocked && !isUpdatingCredentials;
+
   return (
     <AppLockContext.Provider
       value={{
         lockEnabled: config.lock_enabled,
-        isLocked,
+        isLocked: effectiveLocked,
         lockNow,
         clearLockStateForSignOut,
       }}
@@ -437,13 +445,13 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       {/* Never unmount children so live carts / intake forms survive lock & unlock */}
       <div
         ref={wrapperRef}
-        className={isLocked ? "invisible pointer-events-none select-none" : undefined}
-        aria-hidden={isLocked || undefined}
+        className={effectiveLocked ? "invisible pointer-events-none select-none" : undefined}
+        aria-hidden={effectiveLocked || undefined}
       >
         {children}
       </div>
 
-      {isLocked && (
+      {effectiveLocked && (
         <div
           className="no-print fixed inset-0 z-[100] flex h-[100dvh] flex-col items-center justify-center overflow-y-auto bg-[#1C1917] px-5 py-8 text-white"
           role="dialog"

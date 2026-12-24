@@ -237,11 +237,7 @@ export function ScreenLockSettingsCard({ onConfigChange }: ScreenLockSettingsCar
     setPinModalErr(null);
 
     if (pinModalMode === "disable") {
-      if (!/^\d{4}$/.test(currentPin)) {
-        setPinModalErr("Enter your current 4-digit PIN.");
-        return;
-      }
-      const ok = await patchAppLock({ lock_enabled: false, current_pin: currentPin });
+      const ok = await patchAppLock({ lock_enabled: false });
       if (ok) {
         setPinModalMode(null);
         pushToast("App Lock disabled");
@@ -249,10 +245,6 @@ export function ScreenLockSettingsCard({ onConfigChange }: ScreenLockSettingsCar
       return;
     }
 
-    if (pinModalMode === "change" && !/^\d{4}$/.test(currentPin)) {
-      setPinModalErr("Enter your current 4-digit PIN.");
-      return;
-    }
     if (!/^\d{4}$/.test(newPin)) {
       setPinModalErr("PIN must be exactly 4 digits.");
       return;
@@ -263,7 +255,6 @@ export function ScreenLockSettingsCard({ onConfigChange }: ScreenLockSettingsCar
     }
 
     const payload: Record<string, unknown> = { new_pin: newPin };
-    if (pinModalMode === "change") payload.current_pin = currentPin;
     if (pinModalMode === "set") payload.lock_enabled = true;
 
     const ok = await patchAppLock(payload);
@@ -551,18 +542,40 @@ export function ScreenLockSettingsCard({ onConfigChange }: ScreenLockSettingsCar
                 </div>
               )}
               {(pinModalMode === "change" || pinModalMode === "disable") && (
-                <label className="block space-y-1">
-                  <span className="font-semibold">Current 4-Digit PIN</span>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={currentPin}
-                    onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                    placeholder="••••"
-                    className="min-h-[44px] w-full rounded-xl border border-[#E6DDD0] px-3 text-center font-mono text-lg tracking-[0.5em]"
-                  />
-                </label>
+                <div className="space-y-2 rounded-xl border border-[#E6DDD0] bg-[#FAF7F2] p-3">
+                  <p className="text-[11px] text-[#57534E]">
+                    Verify with your device Fingerprint / Screen Lock, or set a new PIN / password below.
+                  </p>
+                  {support?.supported && support?.platformAuthenticatorAvailable && (
+                    <button
+                      type="button"
+                      disabled={savingLock}
+                      onClick={async () => {
+                        setPinModalErr(null);
+                        try {
+                          const { error } = await createClient().auth.signInWithPasskey();
+                          if (error) {
+                            setPinModalErr(mapPasskeyErrorMessage(error));
+                            return;
+                          }
+                          pushToast("Verified with Fingerprint / Screen Lock");
+                        } catch (err) {
+                          setPinModalErr(mapPasskeyErrorMessage(err));
+                        }
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1C1917] text-xs font-bold text-white"
+                    >
+                      <Fingerprint className="h-4 w-4 text-amber-300" />
+                      Verify with Fingerprint / Screen Lock
+                    </button>
+                  )}
+                  <a
+                    href="/change-password"
+                    className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl border border-[#E6DDD0] bg-white text-xs font-semibold text-[#1C1917] hover:bg-neutral-50"
+                  >
+                    Create New Password
+                  </a>
+                </div>
               )}
               {pinModalMode !== "disable" && (
                 <>

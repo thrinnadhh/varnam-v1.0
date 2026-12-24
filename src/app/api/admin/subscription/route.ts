@@ -24,8 +24,16 @@ export async function GET(req: Request) {
       .order("price_inr_monthly", { ascending: true }),
   ]);
 
+  const safeSubscription = subscription
+    ? (() => {
+        const { total_storage_bytes: _omitted, ...rest } = subscription;
+        void _omitted;
+        return rest;
+      })()
+    : null;
+
   return NextResponse.json({
-    subscription,
+    subscription: safeSubscription,
     plans: plansRes.data ?? [],
   });
 }
