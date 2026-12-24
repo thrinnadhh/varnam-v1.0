@@ -23,6 +23,7 @@ import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp"
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
 import { parseScannedQrToken } from "../src/lib/billing/scan-parser";
+import { buildUtf8Csv, escapeCsvCell } from "../src/lib/audit";
 
 async function main() {
   console.log("Running Varnam Boutique QR verification suite...\n");
@@ -249,7 +250,7 @@ async function main() {
   assert.equal(upiParams.get("tn"), "INV-0042");
   console.log("✓ NPCI UPI deep link URI assertions passed");
 
-  // 9. Phase 2: Cash drawer expectedCashInHand calculation
+  // 9. U1 — Phase 2: Cash drawer expectedCashInHand calculation (including paise & zero shift)
   const drawer = computeCashInHand({
     openingFloat: 2000,
     cashCollected: 8500,
@@ -259,41 +260,95 @@ async function main() {
     ownerDrops: 5000,
   });
   assert.equal(drawer.expectedCashInHand, 4550, `Expected 4550, got ${drawer.expectedCashInHand}`);
-  console.log("✓ Cash drawer computeCashInHand assertions passed");
+  const drawerPaise = computeCashInHand({
+    openingFloat: 1000.1,
+    cashCollected: 250.2,
+    cashIn: 0,
+    cashRefunds: 0,
+    cashOut: 100.15,
+    ownerDrops: 0,
+  });
+  assert.equal(
+    drawerPaise.expectedCashInHand,
+    1150.15,
+    `Expected 1150.15 (no IEEE-754 drift), got ${drawerPaise.expectedCashInHand}`
+  );
+  const drawerZero = computeCashInHand({
+    openingFloat: 0,
+    cashCollected: 0,
+    cashIn: 0,
+    cashRefunds: 0,
+    cashOut: 0,
+    ownerDrops: 0,
+  });
+  assert.equal(drawerZero.expectedCashInHand, 0, "Zero-activity shift must be 0");
+  console.log("✓ U1: Cash drawer computeCashInHand assertions passed (incl. paise & zero shift)");
 
-  // 10. Phase 2: HID scanner QR token parser
+  // 10. U2 — Phase 2: HID scanner QR token parser
   assert.equal(parseScannedQrToken("https://vastramqr.in/q/A4K9"), "A4K9");
-  assert.equal(parseScannedQrToken("/q/A4K9?ref=1"), "A4K9");
+  assert.equal(parseScannedQrToken("/q/A4K9?ref=rack1"), "A4K9");
+  assert.equal(parseScannedQrToken("  A4K9\r\n"), "A4K9");
   assert.equal(parseScannedQrToken("A4K9"), "A4K9");
   assert.equal(parseScannedQrToken(""), null);
   assert.equal(parseScannedQrToken("   "), null);
+  assert.equal(parseScannedQrToken("https://example.com/about"), null);
   assert.equal(parseScannedQrToken("not a valid qr payload!!!"), null);
-  console.log("✓ HID scanner parseScannedQrToken assertions passed");
+  console.log("✓ U2: HID scanner parseScannedQrToken assertions passed");
 
-  // 11. Phase 2: WhatsApp estimate & alteration_ready modes
+  // 11. U3 — Phase 2: WhatsApp estimate & alteration_ready modes + phone normalization
   const estWa = buildWhatsAppBillUrl({
-    phone: "9876543210",
+    phone: "+91 98765 43210",
     shopName: "Silk Atelier",
     invoiceNumber: "EST-QA01-00001",
     grandTotal: 3200,
     pickupAtIst: "26 Dec 2026, 05:00 PM",
+    alterationNote: "Falls & pico",
     receiptUrl: "https://vrn.app/billing",
     mode: "estimate",
   });
   const altWa = buildWhatsAppBillUrl({
-    phone: "9876543210",
+    phone: "09876543210",
     shopName: "Silk Atelier",
     invoiceNumber: "EST-QA01-00002",
     grandTotal: 3200,
     pickupAtIst: "27 Dec 2026, 04:00 PM",
+    alterationNote: "Sleeve hem adjustment",
     receiptUrl: "https://vrn.app/billing",
     mode: "alteration_ready",
   });
+  assert.ok(estWa.startsWith("https://wa.me/919876543210?text="), "Estimate WA should normalize +91");
+  assert.ok(altWa.startsWith("https://wa.me/919876543210?text="), "Alteration WA should normalize leading 0");
   const estDecoded = decodeURIComponent(estWa.split("?text=")[1]);
   const altDecoded = decodeURIComponent(altWa.split("?text=")[1]);
-  assert.ok(estDecoded.includes("EST-QA01-00001") && estDecoded.includes("3,200.00"), "Estimate WA missing details");
-  assert.ok(altDecoded.includes("EST-QA01-00002") && altDecoded.includes("27 Dec 2026, 04:00 PM"), "Alteration ready WA missing pickup");
-  console.log("✓ WhatsApp estimate & alteration_ready mode assertions passed");
+  assert.ok(
+    estDecoded.includes("EST-QA01-00001") &&
+      estDecoded.includes("3,200.00") &&
+      estDecoded.includes("26 Dec 2026, 05:00 PM") &&
+      estDecoded.includes("Falls & pico"),
+    "Estimate WA missing details"
+  );
+  assert.ok(
+    altDecoded.includes("EST-QA01-00002") &&
+      altDecoded.includes("3,200.00") &&
+      altDecoded.includes("27 Dec 2026, 04:00 PM") &&
+      altDecoded.includes("Sleeve hem adjustment"),
+    "Alteration ready WA missing pickup/note"
+  );
+  console.log("✓ U3: WhatsApp estimate & alteration_ready mode assertions passed");
+
+  // 12. U4 — Phase 2: CSV formula-injection sanitizer (escapeCsvCell & buildUtf8Csv)
+  assert.equal(escapeCsvCell("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+  assert.equal(escapeCsvCell("+1+1"), "'+1+1");
+  assert.equal(escapeCsvCell("-100"), "'-100");
+  assert.equal(escapeCsvCell("@SUM(A1)"), "'@SUM(A1)");
+  assert.equal(escapeCsvCell("Silk Saree"), "Silk Saree");
+  assert.equal(escapeCsvCell("1450.00"), "1450.00");
+  assert.equal(escapeCsvCell('Item "A", B'), '"Item ""A"", B"');
+  const csvOut = buildUtf8Csv(["Desc", "Amount"], [["=SUM(A1)", "1450.00"], ["Tea", "50.00"]]);
+  assert.ok(csvOut.startsWith("\uFEFFDesc,Amount\r\n"), "CSV must start with UTF-8 BOM");
+  assert.ok(csvOut.includes("'=SUM(A1),1450.00"), "CSV must neutralize leading '=' formula");
+  assert.ok(csvOut.includes("Tea,50.00"), "CSV must preserve normal text and numbers");
+  console.log("✓ U4: CSV formula-injection sanitizer assertions passed");
 
   console.log("\nAll automated verification checks passed!");
 }

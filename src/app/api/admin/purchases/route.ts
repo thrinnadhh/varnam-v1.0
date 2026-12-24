@@ -164,7 +164,19 @@ export async function POST(req: Request) {
   });
 
   if (error) {
-    const mapped = mapRpcErrorToHttpStatus(error.message || "Failed to create purchase bill");
+    const rawMsg = error.message || "Failed to create purchase bill";
+    if (error.code === "23505" || /duplicate key/i.test(rawMsg)) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "DUPLICATE_BILL_NUMBER",
+            message: "A purchase bill with this bill number already exists for this supplier.",
+          },
+        },
+        { status: 409 }
+      );
+    }
+    const mapped = mapRpcErrorToHttpStatus(rawMsg);
     return NextResponse.json({ error: mapped.error }, { status: mapped.status });
   }
 
