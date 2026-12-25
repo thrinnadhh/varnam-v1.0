@@ -152,7 +152,7 @@ async function fetchAllReturns(
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await admin
       .from("invoice_returns")
-      .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices(transaction_id, customer_name)")
+      .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices!invoice_returns_invoice_id_fkey(transaction_id, customer_name)")
       .eq("shop_id", shopId)
       .gte("created_at", fromIso)
       .lte("created_at", toIso)

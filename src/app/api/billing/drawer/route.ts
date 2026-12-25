@@ -79,7 +79,7 @@ export async function GET(req: Request) {
 
   let cashReturnsQuery = admin
     .from("invoice_returns")
-    .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices(invoice_number, transaction_id, branch_id)")
+    .select("id, invoice_id, refund_amount, refund_method, reason, created_at, invoices!invoice_returns_invoice_id_fkey(invoice_number, transaction_id, branch_id)")
     .eq("shop_id", access.shopId)
     .eq("refund_method", "cash")
     .gte("created_at", fromIso)
@@ -91,17 +91,27 @@ export async function GET(req: Request) {
     cashPaymentsQuery = cashPaymentsQuery.eq("branch_id", branchId);
   }
 
-  const [{ data: entries }, { data: cashPayments }, { data: cashReturns }, { data: shopRow }] =
-    await Promise.all([
-      entriesQuery,
-      cashPaymentsQuery,
-      cashReturnsQuery,
-      admin
-        .from("shops")
-        .select("max_cash_out_without_pin")
-        .eq("id", access.shopId)
-        .maybeSingle(),
-    ]);
+  const [
+    { data: entries, error: entriesErr },
+    { data: cashPayments, error: paymentsErr },
+    { data: cashReturns, error: returnsErr },
+    { data: shopRow },
+  ] = await Promise.all([
+    entriesQuery,
+    cashPaymentsQuery,
+    cashReturnsQuery,
+    admin
+      .from("shops")
+      .select("max_cash_out_without_pin")
+      .eq("id", access.shopId)
+      .maybeSingle(),
+  ]);
+
+  if (entriesErr || paymentsErr || returnsErr) {
+    const msg = entriesErr?.message || paymentsErr?.message || returnsErr?.message || "Failed to load cash drawer";
+    console.error("GET /api/billing/drawer error:", msg);
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
 
   let openingFloat = 0;
   let cashIn = 0;

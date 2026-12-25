@@ -431,6 +431,59 @@ async function main() {
   );
   console.log("✓ Passkey & App Lock unit assertions (pin-crypto, WebView/error map, grace logic) passed");
 
+  // 14. PostgREST Ambiguous FK Embed Regression Check
+  const walkSrcFiles = (dir: string, acc: string[] = []): string[] => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkSrcFiles(full, acc);
+      else if (/\.(ts|tsx)$/.test(entry.name)) acc.push(full);
+    }
+    return acc;
+  };
+  const multiFkPairs = [
+    { from: "invoice_returns", embed: "invoices" },
+    { from: "invoices", embed: "invoice_returns" },
+    { from: "design_variants", embed: "dress_groups" },
+    { from: "dress_groups", embed: "design_variants" },
+    { from: "qr_tag_events", embed: "dress_groups" },
+    { from: "dress_groups", embed: "qr_tag_events" },
+  ];
+  const ambiguousEmbeds: string[] = [];
+  for (const file of walkSrcFiles(path.join(process.cwd(), "src"))) {
+    const content = fs.readFileSync(file, "utf8");
+    for (const pair of multiFkPairs) {
+      const fromRe = new RegExp(
+        `\\.from\\(["']${pair.from}["']\\)[\\s\\S]{0,600}?\\.select\\((["'\`])([\\s\\S]*?)\\1\\)`,
+        "g"
+      );
+      let m: RegExpExecArray | null;
+      while ((m = fromRe.exec(content)) !== null) {
+        const sel = m[2];
+        const embRe = new RegExp(`\\b${pair.embed}\\s*(!|\\()`, "g");
+        let em: RegExpExecArray | null;
+        while ((em = embRe.exec(sel)) !== null) {
+          if (em[1] !== "!") {
+            const line = content.slice(0, m.index).split(/\r?\n/).length;
+            ambiguousEmbeds.push(`${path.relative(process.cwd(), file)}:${line} (${pair.from} -> ${pair.embed})`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(
+    ambiguousEmbeds,
+    [],
+    `Found unhinted ambiguous PostgREST embeds: ${ambiguousEmbeds.join(", ")}`
+  );
+  for (const rel of ["src/lib/billing/cashflow.ts", "src/app/api/billing/drawer/route.ts"]) {
+    const txt = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+    assert.ok(
+      txt.includes("invoices!invoice_returns_invoice_id_fkey("),
+      `${rel} must disambiguate invoice_returns -> invoices FK embed`
+    );
+  }
+  console.log("✓ PostgREST multi-FK embed disambiguation regression check passed");
+
   console.log("\nAll automated verification checks passed!");
 }
 
