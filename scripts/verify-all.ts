@@ -23,6 +23,15 @@ import {
   suggestApparelGstRate,
   suggestApparelGstRateFromTagPrice,
 } from "../src/lib/gst-hsn";
+import {
+  computeStackedPeriodEnd,
+  verifyCashfreeWebhookSignature,
+} from "../src/lib/payments/cashfree";
+import {
+  getSaasPlanPrice,
+  normalizeSaasBillingCycle,
+  normalizeSaasPlanCode,
+} from "../src/lib/payments/plans";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
@@ -524,6 +533,77 @@ async function main() {
   assert.equal(prof.profitAfterGst, 676.19);
   assert.equal(prof.minInclusivePriceForCost, 1890);
   console.log("✓ ₹2,500 inclusive/exclusive GST slab boundary & profit-after-GST tests passed");
+
+  // 16. Cashfree SaaS Billing: Web Crypto HMAC-SHA256, Replay Window, Renewal Stacking & Pricing
+  const cfSecret = "cf_test_secret_12345";
+  const cfBody = JSON.stringify({
+    type: "PAYMENT_SUCCESS_WEBHOOK",
+    data: { order: { order_id: "vqr_TEST_1", order_amount: 1999 }, payment: { payment_status: "SUCCESS" } },
+  });
+  const cfNowMs = 1_760_000_000_000;
+  const cfTs = String(Math.floor(cfNowMs / 1000));
+  const hmacKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(cfSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBytes = new Uint8Array(
+    await crypto.subtle.sign("HMAC", hmacKey, new TextEncoder().encode(`${cfTs}${cfBody}`))
+  );
+  const validSig = btoa(String.fromCharCode(...sigBytes));
+
+  assert.equal(
+    (await verifyCashfreeWebhookSignature({ rawBody: cfBody, signature: validSig, timestamp: cfTs, secretKey: cfSecret, nowMs: cfNowMs })).valid,
+    true,
+    "Valid Cashfree HMAC signature must pass"
+  );
+  assert.equal(
+    (await verifyCashfreeWebhookSignature({ rawBody: cfBody + " ", signature: validSig, timestamp: cfTs, secretKey: cfSecret, nowMs: cfNowMs })).valid,
+    false,
+    "Tampered body must fail HMAC verification"
+  );
+  assert.equal(
+    (await verifyCashfreeWebhookSignature({ rawBody: cfBody, signature: validSig, timestamp: cfTs, secretKey: "wrong_secret", nowMs: cfNowMs })).valid,
+    false,
+    "Wrong secret must fail HMAC verification"
+  );
+  assert.equal(
+    (await verifyCashfreeWebhookSignature({ rawBody: cfBody, signature: "", timestamp: cfTs, secretKey: cfSecret, nowMs: cfNowMs })).valid,
+    false,
+    "Missing signature header must fail"
+  );
+  assert.equal(
+    (await verifyCashfreeWebhookSignature({ rawBody: cfBody, signature: validSig, timestamp: cfTs, secretKey: cfSecret, nowMs: cfNowMs + 6 * 60 * 1000 })).valid,
+    false,
+    "Expired timestamp (>5m) must fail replay check"
+  );
+
+  // Renewal stacking: early renewal extends from current expiry, expired extends from now
+  const futureExpiry = new Date(cfNowMs + 10 * 24 * 60 * 60 * 1000).toISOString();
+  const stacked = computeStackedPeriodEnd({ currentExpiresAt: futureExpiry, durationDays: 30, nowMs: cfNowMs });
+  assert.equal(
+    Math.round((new Date(stacked.periodEndIso).getTime() - cfNowMs) / (24 * 60 * 60 * 1000)),
+    40,
+    "Early 30-day renewal with 10 days left must stack to 40 days"
+  );
+  const pastExpiry = new Date(cfNowMs - 5 * 24 * 60 * 60 * 1000).toISOString();
+  const fresh = computeStackedPeriodEnd({ currentExpiresAt: pastExpiry, durationDays: 30, nowMs: cfNowMs });
+  assert.equal(
+    Math.round((new Date(fresh.periodEndIso).getTime() - cfNowMs) / (24 * 60 * 60 * 1000)),
+    30,
+    "Expired 30-day renewal must start from now (30 days)"
+  );
+
+  // Server-side plan pricing registry integrity
+  assert.equal(getSaasPlanPrice("starter", "monthly").amountInr, 799);
+  assert.equal(getSaasPlanPrice("starter", "annual").amountInr, 7990);
+  assert.equal(getSaasPlanPrice("growth", "monthly").amountInr, 1999);
+  assert.equal(getSaasPlanPrice("growth", "annual").durationDays, 365);
+  assert.equal(normalizeSaasPlanCode("invalid-plan"), null);
+  assert.equal(normalizeSaasBillingCycle("yearly"), "annual");
+  console.log("✓ Cashfree HMAC-SHA256 webhook, replay window, renewal stacking & plan pricing tests passed");
 
   console.log("\nAll automated verification checks passed!");
 }

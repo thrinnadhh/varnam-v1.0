@@ -1,110 +1,161 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
-import { getCashfreeConfig } from "@/lib/platform-billing";
+import {
+  activateShopPlanFromOrder,
+  computeWebhookEventHash,
+  getCashfreeRuntimeConfig,
+  verifyCashfreeWebhookSignature,
+} from "@/lib/payments/cashfree";
 import { safeDel } from "@/lib/redis";
 import { cacheKeys } from "@/lib/cache";
 
 /**
  * POST /api/webhooks/cashfree
- * Verifies Cashfree HMAC-SHA256 webhook signature and activates the shop idempotently.
+ * Public webhook endpoint — protected strictly by Web Crypto HMAC-SHA256 signature verification.
+ * Handles both `saas_payment_orders` (Vastram OS subscriptions) and legacy `platform_payment_orders`.
  */
 export async function POST(req: Request) {
-  const cf = getCashfreeConfig();
-  if (!cf.configured) {
-    return NextResponse.json({ error: "Cashfree not configured" }, { status: 503 });
+  const config = getCashfreeRuntimeConfig();
+  if (!config.secretKey) {
+    return NextResponse.json({ error: "Cashfree secret not configured" }, { status: 401 });
   }
 
   const rawBody = await req.text();
-  const signature = req.headers.get("x-webhook-signature") || "";
-  const timestamp = req.headers.get("x-webhook-timestamp") || "";
+  const signature = req.headers.get("x-webhook-signature");
+  const timestamp = req.headers.get("x-webhook-timestamp");
 
-  if (!signature || !timestamp) {
-    return NextResponse.json({ error: "Missing webhook signature headers" }, { status: 400 });
-  }
+  const sigCheck = await verifyCashfreeWebhookSignature({
+    rawBody,
+    signature,
+    timestamp,
+    secretKey: config.secretKey,
+  });
 
-  const rawTs = Number(timestamp);
-  if (!Number.isFinite(rawTs) || rawTs <= 0) {
-    return NextResponse.json({ error: "Invalid webhook timestamp" }, { status: 400 });
-  }
-
-  const expected = crypto
-    .createHmac("sha256", cf.secretKey)
-    .update(timestamp + rawBody)
-    .digest("base64");
-
-  const sigBuf = Buffer.from(signature);
-  const expBuf = Buffer.from(expected);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
-  }
-
-  // Enforce ±5 minute replay window (handles both Unix seconds and milliseconds)
-  const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
-  const maxSkewMs = 5 * 60 * 1000;
-  if (Math.abs(Date.now() - tsMs) > maxSkewMs) {
-    return NextResponse.json({ error: "Webhook timestamp outside allowed window" }, { status: 401 });
+  if (!sigCheck.valid) {
+    return NextResponse.json({ error: sigCheck.reason || "Invalid webhook signature" }, { status: 401 });
   }
 
   let payload: {
     type?: string;
     data?: {
-      order?: { order_id?: string };
+      order?: { order_id?: string; order_amount?: number };
       payment?: { cf_payment_id?: string | number; payment_status?: string };
     };
   } = {};
+
   try {
     payload = JSON.parse(rawBody);
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const orderId = payload?.data?.order?.order_id;
-  const paymentStatus = payload?.data?.payment?.payment_status;
-  if (!orderId || paymentStatus !== "SUCCESS") {
+  const eventType = (payload.type || "").toUpperCase();
+  const orderId = payload.data?.order?.order_id;
+  const paymentStatus = (payload.data?.payment?.payment_status || "").toUpperCase();
+  const cfPaymentId = payload.data?.payment?.cf_payment_id
+    ? String(payload.data.payment.cf_payment_id)
+    : null;
+
+  if (!orderId) {
     return NextResponse.json({ ok: true, ignored: true });
   }
 
+  const eventHash = await computeWebhookEventHash(signature || "", timestamp || "", rawBody);
   const admin = createAdminSupabaseClient();
-  const { data: order } = await admin
+
+  // 1. Primary path: saas_payment_orders (034_cashfree_saas_subscriptions.sql)
+  const { data: saasOrder } = await admin
+    .from("saas_payment_orders")
+    .select("id, shop_id, amount_inr, status")
+    .eq("cf_order_id", orderId)
+    .maybeSingle();
+
+  if (saasOrder) {
+    if (eventType === "PAYMENT_SUCCESS_WEBHOOK" || paymentStatus === "SUCCESS") {
+      if (payload.data?.order?.order_amount !== undefined) {
+        const expected = Number(saasOrder.amount_inr);
+        const received = Number(payload.data.order.order_amount);
+        if (Math.abs(received - expected) > 0.01) {
+          return NextResponse.json({ error: "Order amount mismatch" }, { status: 400 });
+        }
+      }
+
+      const activated = await activateShopPlanFromOrder({
+        cfOrderId: orderId,
+        cfPaymentId,
+        webhookEventHash: eventHash,
+      });
+
+      if (!activated.ok) {
+        return NextResponse.json({ error: activated.error || "Activation failed" }, { status: 500 });
+      }
+      return NextResponse.json({
+        ok: true,
+        activated: !activated.alreadyProcessed,
+        already_processed: Boolean(activated.alreadyProcessed),
+      });
+    }
+
+    if (eventType === "PAYMENT_FAILED_WEBHOOK" || paymentStatus === "FAILED") {
+      await admin
+        .from("saas_payment_orders")
+        .update({ status: "failed", updated_at: new Date().toISOString() })
+        .eq("id", saasOrder.id)
+        .neq("status", "paid");
+      return NextResponse.json({ ok: true, status: "failed" });
+    }
+
+    if (eventType === "PAYMENT_USER_DROPPED_WEBHOOK" || paymentStatus === "USER_DROPPED") {
+      await admin
+        .from("saas_payment_orders")
+        .update({ status: "user_dropped", updated_at: new Date().toISOString() })
+        .eq("id", saasOrder.id)
+        .neq("status", "paid");
+      return NextResponse.json({ ok: true, status: "user_dropped" });
+    }
+
+    return NextResponse.json({ ok: true, ignored: true });
+  }
+
+  // 2. Legacy path: platform_payment_orders (/activate onboarding flow)
+  if (paymentStatus !== "SUCCESS" && eventType !== "PAYMENT_SUCCESS_WEBHOOK") {
+    return NextResponse.json({ ok: true, ignored: true });
+  }
+
+  const { data: legacyOrder } = await admin
     .from("platform_payment_orders")
     .select("*")
     .eq("cf_order_id", orderId)
     .maybeSingle();
 
-  if (!order || order.status === "paid") {
+  if (!legacyOrder || legacyOrder.status === "paid") {
     return NextResponse.json({ ok: true, already_processed: true });
   }
 
-  const days = order.billing_cycle === "yearly" ? 365 : 30;
+  const days = legacyOrder.billing_cycle === "yearly" ? 365 : 30;
   const { data: claimedOrder, error: claimError } = await admin
     .from("platform_payment_orders")
     .update({
       status: "paid",
-      cf_payment_id: String(payload.data?.payment?.cf_payment_id ?? ""),
+      cf_payment_id: cfPaymentId || "",
       paid_at: new Date().toISOString(),
     })
-    .eq("id", order.id)
+    .eq("id", legacyOrder.id)
     .eq("status", "pending")
     .select("id")
     .maybeSingle();
 
-  if (claimError) {
-    console.error("Failed to claim platform payment order:", claimError);
-    return NextResponse.json({ error: "Failed to process payment order" }, { status: 500 });
-  }
-
-  if (!claimedOrder) {
+  if (claimError || !claimedOrder) {
     return NextResponse.json({ ok: true, already_processed: true });
   }
 
   const { error: rpcError } = await admin.rpc("activate_shop_subscription", {
-    p_shop_id: order.shop_id as string,
-    p_actor_user_id: order.user_id as string,
-    p_plan_code: order.plan_code as string,
+    p_shop_id: legacyOrder.shop_id as string,
+    p_actor_user_id: legacyOrder.user_id as string,
+    p_plan_code: legacyOrder.plan_code as string,
     p_status: "active",
     p_days: days,
-    p_coupon_code: (order.coupon_code as string | null) ?? null,
+    p_coupon_code: (legacyOrder.coupon_code as string | null) ?? null,
     p_notes: `Cashfree payment ${orderId} verified`,
   });
 
@@ -112,13 +163,11 @@ export async function POST(req: Request) {
     await admin
       .from("platform_payment_orders")
       .update({ status: "pending", paid_at: null })
-      .eq("id", order.id)
+      .eq("id", legacyOrder.id)
       .eq("status", "paid");
-    console.error("activate_shop_subscription failed:", rpcError);
     return NextResponse.json({ error: "Failed to activate subscription" }, { status: 500 });
   }
 
-  await safeDel(cacheKeys.subShop(order.shop_id as string));
-
+  await safeDel(cacheKeys.subShop(legacyOrder.shop_id as string));
   return NextResponse.json({ ok: true, activated: true });
 }

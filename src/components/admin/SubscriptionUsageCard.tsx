@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Crown, Sparkles, X } from "lucide-react";
 import { apiFetch } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
@@ -81,14 +82,13 @@ export function SubscriptionUsageCard() {
               {sub.status.replace("_", " ")}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="inline-flex items-center gap-1 rounded-xl bg-[#1C1917] px-3 py-1.5 text-[11px] font-semibold text-white"
+          <Link
+            href="/admin/subscription"
+            className="inline-flex items-center gap-1 rounded-xl bg-[#1C1917] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
           >
             <Sparkles className="h-3 w-3 text-amber-300" />
             Upgrade / Renew
-          </button>
+          </Link>
         </div>
 
         {(isDanger || isWarn) && (
