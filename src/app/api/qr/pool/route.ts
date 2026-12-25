@@ -2,15 +2,18 @@ import { NextResponse } from "next/server";
 import { getStaffContext } from "@/lib/auth";
 
 export async function GET(req: Request) {
-  const auth = await getStaffContext(req, [
-    "inventory:print_qr_pdf",
-    "inventory:reprint_tag",
-    "billing:unclip_tag",
-  ]);
-  if (!auth.ok) return auth.response;
-
   const url = new URL(req.url);
   const statusFilter = url.searchParams.get("status") || "all";
+
+  // Salespersons (inventory:intake) may list *available* unassigned QR tags to pair new dresses,
+  // while all other pool statuses remain restricted to QR print/reprint/unclip roles.
+  const requiredPerms =
+    statusFilter === "available"
+      ? (["inventory:intake", "inventory:print_qr_pdf", "inventory:reprint_tag", "billing:unclip_tag"] as const)
+      : (["inventory:print_qr_pdf", "inventory:reprint_tag", "billing:unclip_tag"] as const);
+
+  const auth = await getStaffContext(req, [...requiredPerms]);
+  if (!auth.ok) return auth.response;
 
   const { data: tags, error } = await auth.supabase
     .from("qr_tags")

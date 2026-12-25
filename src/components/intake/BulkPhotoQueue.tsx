@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Upload, QrCode, CheckCircle2, Loader2 } from "lucide-react";
 import { compressImage, formatBytesCompact } from "@/lib/media/compressImage";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
@@ -27,6 +27,12 @@ export function BulkPhotoQueue({
   onComplete: () => void;
 }) {
   const [groupId, setGroupId] = useState(groups[0]?.id ?? "");
+
+  useEffect(() => {
+    if (!groupId && groups.length > 0) {
+      setGroupId(groups[0].id);
+    }
+  }, [groupId, groups]);
   const [photos, setPhotos] = useState<StagedPhoto[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
