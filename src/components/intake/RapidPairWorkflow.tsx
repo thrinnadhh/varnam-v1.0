@@ -58,6 +58,12 @@ export function RapidPairWorkflow({
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
+    if (!groupId && groups.length > 0) {
+      setGroupId(groups[0].id);
+    }
+  }, [groupId, groups]);
+
+  useEffect(() => {
     const grp = groups.find((g) => g.id === groupId);
     if (grp && grp.base_price > 0 && !retailPrice) {
       setRetailPrice(String(grp.base_price));
@@ -258,10 +264,21 @@ export function RapidPairWorkflow({
   }
 
   async function handleSavePair() {
-    if (!groupId || !colorLabel.trim() || imageUrls.length === 0 || slots.length === 0) {
+    const missing: string[] = [];
+    if (!groupId) missing.push("select a Style Group");
+    if (imageUrls.length === 0) missing.push("upload at least 1 photo");
+    if (!colorLabel.trim()) missing.push("enter a color label");
+    if (slots.length === 0) {
+      missing.push(
+        `tap "Generate / Assign QR for ${selectedSizes.length} Selected Size${
+          selectedSizes.length === 1 ? "" : "s"
+        }" or scan a QR tag`
+      );
+    }
+    if (missing.length > 0) {
       setFeedback({
         type: "err",
-        text: "Select a group, upload at least 1 photo, enter color label, and scan at least 1 available QR tag.",
+        text: `Still needed: ${missing.join(", ")}.`,
       });
       return;
     }
