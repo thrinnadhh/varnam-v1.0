@@ -28,7 +28,8 @@ export function buildShortQrUrl(shortToken: string, domain?: string): string {
   const base = (
     domain ||
     process.env.NEXT_PUBLIC_SHORT_QR_DOMAIN ||
-    "https://vrn.app"
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://vastramqr.com"
   ).replace(/\/+$/, "");
   return `${base}/q/${shortToken.toUpperCase()}`;
 }
@@ -78,7 +79,7 @@ export function buildPermanentVariantUrl(variantId: string): string {
   const rawBase =
     process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     process.env.NEXT_PUBLIC_SHORT_QR_DOMAIN?.trim() ||
-    "http://localhost:3000";
+    "https://vastramqr.com";
   return `${rawBase.replace(/\/+$/, "")}/v/${variantId}`;
 }
 

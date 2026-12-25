@@ -41,6 +41,12 @@ function withSecurityHeaders(res: Response, request: Request): Response {
 
 const worker = {
   async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
+    const reqUrl = new URL(request.url);
+    if (reqUrl.hostname === "www.vastramqr.com") {
+      reqUrl.hostname = "vastramqr.com";
+      reqUrl.protocol = "https:";
+      return Response.redirect(reqUrl.toString(), 301);
+    }
     attachWorkerEnv(env);
     const res = await vinextHandler.fetch(request, env as never, ctx);
     return withSecurityHeaders(res, request);

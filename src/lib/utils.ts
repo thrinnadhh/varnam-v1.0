@@ -25,7 +25,7 @@ export function formatShortDate(iso: string): string {
 }
 
 export function sanitizePublicBaseUrl(raw?: string): string {
-  const fallback = "https://vrn.app";
+  const fallback = "https://vastramqr.com";
   if (!raw) return fallback;
   return raw.replace(/\/+$/, "");
 }

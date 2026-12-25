@@ -1,10 +1,9 @@
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || "https://yourdomain.in"
+  process.env.NEXT_PUBLIC_SITE_URL || "https://vastramqr.com"
 ).replace(/\/+$/, "");
 
 export const APP_URL = (
-  process.env.NEXT_PUBLIC_APP_URL ||
-  "https://varnam-boutique-qr.thrinnadhh369-b98.workers.dev"
+  process.env.NEXT_PUBLIC_APP_URL || "https://vastramqr.com"
 ).replace(/\/+$/, "");
 
 export const WHATSAPP_NUMBER = (

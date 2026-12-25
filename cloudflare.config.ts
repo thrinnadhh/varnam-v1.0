@@ -4,6 +4,7 @@ export default defineConfig({
   worker: defineWorker({
     name: "varnam-boutique-qr",
     entrypoint: "./src/worker.ts",
+    domains: ["vastramqr.com", "www.vastramqr.com"],
     compatibilityDate: "2026-12-21",
     compatibilityFlags: ["nodejs_compat"],
     triggers: [{ type: "scheduled", schedule: "0 * * * *" }],
