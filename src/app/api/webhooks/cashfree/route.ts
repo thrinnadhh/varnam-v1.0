@@ -10,6 +10,21 @@ import { safeDel } from "@/lib/redis";
 import { cacheKeys } from "@/lib/cache";
 
 /**
+ * GET / HEAD /api/webhooks/cashfree
+ * Reachability check for Cashfree Dashboard webhook test pings (adapted from vet-reference).
+ */
+export async function GET() {
+  return NextResponse.json(
+    { ok: true, status: "ready", endpoint: "/api/webhooks/cashfree" },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export async function HEAD() {
+  return new NextResponse(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
  * POST /api/webhooks/cashfree
  * Public webhook endpoint — protected strictly by Web Crypto HMAC-SHA256 signature verification.
  * Handles both `saas_payment_orders` (Vastram OS subscriptions) and legacy `platform_payment_orders`.
