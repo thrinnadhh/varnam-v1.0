@@ -5,7 +5,11 @@ import { useStaffSession } from "@/hooks/useStaffSession";
 import { hasPermission } from "@/lib/rbac/permissions";
 import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy, X } from "lucide-react";
 import { compressImageFile } from "@/lib/image-compress";
-import { APPAREL_HSN_PRESETS, suggestApparelGstRate } from "@/lib/gst-hsn";
+import {
+  APPAREL_HSN_PRESETS,
+  computeProfitAfterGst,
+  suggestApparelGstRateFromTagPrice,
+} from "@/lib/gst-hsn";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
 import type { DressGroupWithCounts } from "@/types/database";
 
@@ -451,7 +455,7 @@ export function RapidPairWorkflow({
                 const nextPrice = e.target.value;
                 setRetailPrice(nextPrice);
                 if (!taxRateManual && hsnCode.trim()) {
-                  setTaxRate(String(suggestApparelGstRate(hsnCode, Number(nextPrice || 0))));
+                  setTaxRate(String(suggestApparelGstRateFromTagPrice(hsnCode, Number(nextPrice || 0), true)));
                 }
               }}
               className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
@@ -479,7 +483,7 @@ export function RapidPairWorkflow({
                       if (!code) return;
                       setHsnCode(code);
                       setTaxRateManual(false);
-                      setTaxRate(String(suggestApparelGstRate(code, Number(retailPrice || 0))));
+                      setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), true)));
                     }}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-white px-2.5 py-2 text-xs"
                   >
@@ -498,7 +502,7 @@ export function RapidPairWorkflow({
                       const code = e.target.value;
                       setHsnCode(code);
                       if (!taxRateManual && code.trim().length >= 2) {
-                        setTaxRate(String(suggestApparelGstRate(code, Number(retailPrice || 0))));
+                        setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), true)));
                       }
                     }}
                     className="w-20 rounded-xl border border-[var(--line)] px-2.5 py-2 font-mono text-xs"
@@ -524,6 +528,37 @@ export function RapidPairWorkflow({
                 />
               </div>
             </div>
+            {canViewCost && Number(costPrice) > 0 && Number(retailPrice) > 0 && (() => {
+              const p = computeProfitAfterGst({
+                costPrice: Number(costPrice),
+                sellingPrice: Number(retailPrice),
+                taxRate: Number(taxRate || 0),
+                isTaxInclusive: true,
+                targetMarginPct: 20,
+              });
+              const isLoss = p.profitAfterGst < 0;
+              return (
+                <div
+                  className={`col-span-2 rounded-xl border px-3 py-2 text-[11px] tabular-nums ${
+                    isLoss
+                      ? "border-red-200 bg-red-50 text-red-900"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                    <span>
+                      Profit after {Number(taxRate || 0)}% GST (incl.): ₹{p.profitAfterGst.toFixed(2)}
+                    </span>
+                    <span className="font-normal">
+                      Taxable ₹{p.taxableValue.toFixed(2)} · GST ₹{p.gstAmount.toFixed(2)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10px] opacity-85">
+                    Break-even incl. MRP: ₹{p.minInclusivePriceForCost.toFixed(2)} · Min MRP for 20% margin: ₹{p.minInclusivePriceForTargetMargin.toFixed(2)}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
       </div>
 

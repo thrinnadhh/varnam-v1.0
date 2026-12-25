@@ -3,7 +3,6 @@
     "allowed": {
       "origins": [
         "https://vastramqr.com",
-        "https://varnam-boutique-qr.thrinnadhh369-b98.workers.dev",
         "http://localhost:3000",
         "http://localhost:3001"
       ],

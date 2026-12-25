@@ -38,6 +38,7 @@ export interface ThermalReceiptData {
   upiId?: string | null;
   receiptFooter?: string | null;
   invoiceType?: "simple_receipt" | "tax_invoice" | string;
+  isTaxInclusive?: boolean;
   supplyType?: "intra_state" | "inter_state" | string;
   invoiceNumber: string;
   transactionId?: string | null;
@@ -349,20 +350,26 @@ export function ThermalReceiptSlip({
               </div>
               {isInterState ? (
                 <div className="flex justify-between text-[9.5px] text-neutral-700">
-                  <span>IGST</span>
+                  <span>{data.isTaxInclusive !== false ? "IGST (incl.)" : "IGST"}</span>
                   <span>{formatInr(totalIgst > 0 ? totalIgst : data.taxTotal)}</span>
                 </div>
               ) : (
                 <>
                   <div className="flex justify-between text-[9.5px] text-neutral-700">
-                    <span>CGST</span>
+                    <span>{data.isTaxInclusive !== false ? "CGST (incl.)" : "CGST"}</span>
                     <span>{formatInr(totalCgst > 0 ? totalCgst : data.taxTotal / 2)}</span>
                   </div>
                   <div className="flex justify-between text-[9.5px] text-neutral-700">
-                    <span>SGST</span>
+                    <span>{data.isTaxInclusive !== false ? "SGST (incl.)" : "SGST"}</span>
                     <span>{formatInr(totalSgst > 0 ? totalSgst : data.taxTotal / 2)}</span>
                   </div>
                 </>
+              )}
+              {data.isTaxInclusive !== false && (
+                <div className="flex justify-between text-[9.5px] font-semibold text-neutral-800">
+                  <span>GST (incl.)</span>
+                  <span>{formatInr(data.taxTotal)}</span>
+                </div>
               )}
             </>
           )}
@@ -370,6 +377,11 @@ export function ThermalReceiptSlip({
             <span>GRAND TOTAL</span>
             <span>{formatInr(data.grandTotal)}</span>
           </div>
+          {data.discountTotal > 0 && (
+            <div className="mt-1 rounded border border-dashed border-[#1C1917] px-1.5 py-0.5 text-center text-[9.5px] font-bold tracking-wide">
+              YOU HAVE SAVED Rs. {data.discountTotal.toFixed(2)}
+            </div>
+          )}
         </div>
 
         {/* Payment Block */}

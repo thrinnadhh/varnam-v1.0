@@ -167,12 +167,16 @@ export function ReceiptTemplate({ data }: ReceiptTemplateProps) {
           {isTax && invoice.tax_amount > 0 && (
             <>
               <div className="flex justify-between">
-                <span className="text-[var(--ink-muted)]">CGST</span>
+                <span className="text-[var(--ink-muted)]">CGST (incl.)</span>
                 <span className="tabular-nums">{formatInr(invoice.tax_amount / 2)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[var(--ink-muted)]">SGST</span>
+                <span className="text-[var(--ink-muted)]">SGST (incl.)</span>
                 <span className="tabular-nums">{formatInr(invoice.tax_amount / 2)}</span>
+              </div>
+              <div className="flex justify-between text-[11px] font-medium text-[var(--ink-muted)]">
+                <span>GST (incl.)</span>
+                <span className="tabular-nums">{formatInr(invoice.tax_amount)}</span>
               </div>
             </>
           )}
@@ -180,6 +184,11 @@ export function ReceiptTemplate({ data }: ReceiptTemplateProps) {
             <span>Grand Total</span>
             <span className="tabular-nums">{formatInr(invoice.grand_total)}</span>
           </div>
+          {invoice.discount_amount > 0 && (
+            <div className="mt-2 rounded-lg border border-dashed border-emerald-300 bg-emerald-50 px-3 py-1.5 text-center text-xs font-bold tracking-wide text-emerald-800 tabular-nums">
+              YOU HAVE SAVED Rs. {invoice.discount_amount.toFixed(2)}
+            </div>
+          )}
         </section>
 
         <div className="stitch-divider" />

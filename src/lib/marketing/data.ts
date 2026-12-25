@@ -118,7 +118,7 @@ export const PRICING_TIERS: PricingTier[] = [
     },
     features: [
       "Unlimited Branches, Dresses & Staff Seats",
-      "Dedicated Sub-Domain (yourboutique.yourdomain.in)",
+      "Dedicated Sub-Domain (yourboutique.vastramqr.com)",
       "Priority WhatsApp Onboarding & CSV Migration",
       "Custom Receipt Branding & Thermal Templates",
       "Dedicated R2 Media Isolation & Health Probes",

@@ -18,7 +18,11 @@ import {
 } from "../src/lib/pdf-stickers";
 import { toPublicVariantCard } from "../src/lib/public-queries";
 import { computeCheckoutTotals, round2 } from "../src/lib/billing-math";
-import { suggestApparelGstRate } from "../src/lib/gst-hsn";
+import {
+  computeProfitAfterGst,
+  suggestApparelGstRate,
+  suggestApparelGstRateFromTagPrice,
+} from "../src/lib/gst-hsn";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
@@ -483,6 +487,43 @@ async function main() {
     );
   }
   console.log("✓ PostgREST multi-FK embed disambiguation regression check passed");
+
+  // 15. ₹2,500 Apparel GST Slab Boundary Tests (tax-inclusive vs tax-exclusive)
+  // Inclusive mode checks taxable value at 5% (price / 1.05 <= 2500 -> 5%)
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2500, true), 5, "₹2,500 inclusive stitched -> 5%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2600, true), 5, "₹2,600 inclusive stitched (₹2,476.19 taxable) -> 5%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2625, true), 5, "₹2,625 inclusive stitched (₹2,500.00 taxable) -> 5%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2626, true), 18, "₹2,626 inclusive stitched (₹2,500.95 taxable) -> 18%");
+  // Exclusive mode compares directly against ₹2,500
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2500, false), 5, "₹2,500 exclusive stitched -> 5%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2600, false), 18, "₹2,600 exclusive stitched -> 18%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2625, false), 18, "₹2,625 exclusive stitched -> 18%");
+  assert.equal(suggestApparelGstRateFromTagPrice("6204", 2626, false), 18, "₹2,626 exclusive stitched -> 18%");
+  // Unstitched fabric stays flat 5% regardless of price
+  assert.equal(suggestApparelGstRateFromTagPrice("5007", 15000, true), 5, "₹15,000 silk saree -> 5%");
+  // Checkout math check on ₹2,600 tax-inclusive @ 5%
+  const incl2600 = computeCheckoutTotals({
+    items: [{ description: "Kurti", qty: 1, unit_price: 2600, discount_amount: 0, tax_rate: 5 }],
+    billDiscountAmount: 0,
+    billingMode: "tax_invoice",
+    isTaxInclusive: true,
+  });
+  assert.equal(incl2600.tax_total, 123.81, "₹2,600 inclusive @ 5% GST must be ₹123.81");
+  assert.equal(incl2600.lines[0].taxable_value, 2476.19, "₹2,600 inclusive @ 5% taxable must be ₹2,476.19");
+  assert.equal(incl2600.grand_total, 2600, "₹2,600 inclusive grand total must stay ₹2,600");
+  // Profit-after-GST helper check
+  const prof = computeProfitAfterGst({
+    costPrice: 1800,
+    sellingPrice: 2600,
+    taxRate: 5,
+    isTaxInclusive: true,
+    targetMarginPct: 20,
+  });
+  assert.equal(prof.gstAmount, 123.81);
+  assert.equal(prof.taxableValue, 2476.19);
+  assert.equal(prof.profitAfterGst, 676.19);
+  assert.equal(prof.minInclusivePriceForCost, 1890);
+  console.log("✓ ₹2,500 inclusive/exclusive GST slab boundary & profit-after-GST tests passed");
 
   console.log("\nAll automated verification checks passed!");
 }

@@ -218,12 +218,14 @@ function AdminOverviewInner() {
 
             <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                GST Collected
+                Output GST Collected (Net)
               </p>
               <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">
                 {formatInr(data?.kpis.gst_collected ?? 0)}
               </p>
-              <p className="mt-1 text-[11px] text-[var(--muted)]">Ready for GSTR-1</p>
+              <p className="mt-1 text-[10px] leading-snug text-[var(--muted)]">
+                Net of returns · Payable ≈ Output GST − Wholesaler ITC (GSTR-2B)
+              </p>
             </div>
 
             <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
