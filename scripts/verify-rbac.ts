@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { canShowStaffControlsOnQr } from "../src/lib/qr-access";
 import {
   canApprovePricesForMember,
   canManageTargetRole,
@@ -195,5 +198,22 @@ assert.equal(normalizeIndianPhone("+91 98400 12345"), "9840012345");
 assert.equal(normalizeIndianPhone("12345"), null);
 assert.equal(normalizeIndianPhone(""), null);
 console.log("PASS: Departments starter list & Indian phone normalization");
+
+// 14. Cross-Tenant QR Visibility & Isolation Matrix
+assert.equal(canShowStaffControlsOnQr(null, "SHOP1"), false, "Unauthenticated viewer must NOT see staff controls");
+assert.equal(canShowStaffControlsOnQr({ shopCode: "SHOP2", role: "salesperson" }, "SHOP1"), false, "Shop 2 sales must NOT see Shop 1 staff controls");
+assert.equal(canShowStaffControlsOnQr({ shopCode: "SHOP2", role: "admin" }, "SHOP1"), false, "Shop 2 admin must NOT see Shop 1 staff controls");
+assert.equal(canShowStaffControlsOnQr({ shopCode: "SHOP2", role: "owner" }, "SHOP1"), false, "Shop 2 owner must NOT see Shop 1 staff controls");
+assert.equal(canShowStaffControlsOnQr({ shopCode: "SHOP1", role: "salesperson" }, "SHOP1"), true, "Shop 1 sales sees staff controls");
+assert.equal(canShowStaffControlsOnQr({ shopCode: "shop1", role: "owner" }, "SHOP1"), true, "Shop 1 owner sees staff controls (case-insensitive)");
+for (const rel of [
+  "src/app/api/qr/lookup/route.ts",
+  "src/app/api/billing/scan/route.ts",
+  "src/app/api/intake/qr-lookup/route.ts",
+]) {
+  const txt = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  assert.ok(txt.includes('.eq("shop_id",'), `${rel} must strictly filter by shop_id`);
+}
+console.log("PASS: Cross-tenant QR visibility & internal scanner shop_id isolation");
 
 console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

@@ -4,6 +4,7 @@ import { use, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { CustomerFloorView } from "@/components/floor/CustomerFloorView";
 import { useStaffSession } from "@/hooks/useStaffSession";
+import { canShowStaffControlsOnQr } from "@/lib/qr-access";
 import type { PublicQrScanResponse } from "@/types/database";
 
 export default function QrScanPage({
@@ -12,7 +13,7 @@ export default function QrScanPage({
   params: Promise<{ shortToken: string }>;
 }) {
   const { shortToken } = use(params);
-  const { role } = useStaffSession({ redirectOnUnauth: false });
+  const { user, role } = useStaffSession({ redirectOnUnauth: false });
   const [payload, setPayload] = useState<PublicQrScanResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -78,7 +79,7 @@ export default function QrScanPage({
       scannedItemSize={payload.scanned_item?.size_code ?? null}
       scannedItemStatus={payload.scanned_item?.status ?? null}
       isSoldBanner={payload.state === "sold_item"}
-      showStaffLock={Boolean(role)}
+      showStaffLock={canShowStaffControlsOnQr(user ? { shopCode: user.shopCode, role } : null, payload.shop.shop_code)}
     />
   );
 }
