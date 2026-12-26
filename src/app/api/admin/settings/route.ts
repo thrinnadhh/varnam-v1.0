@@ -58,6 +58,8 @@ const patchSettingsSchema = z.object({
   partial_payment_min_pct: z.number().min(0).max(100).optional(),
   default_due_days: z.number().int().min(0).max(365).optional(),
   receipt_paper_width: z.enum(["58mm", "80mm", "a4"]).optional(),
+  whatsapp_mode: z.enum(["wa_me", "cloud_api"]).optional(),
+  whatsapp_auto_send_receipt: z.boolean().optional(),
   shop_state_code: z
     .string()
     .trim()
@@ -180,7 +182,9 @@ export async function PATCH(req: Request) {
       d.allow_partial_payments !== undefined ||
       d.partial_payment_min_pct !== undefined ||
       d.default_due_days !== undefined ||
-      d.max_cash_out_without_pin !== undefined;
+      d.max_cash_out_without_pin !== undefined ||
+      d.whatsapp_mode !== undefined ||
+      d.whatsapp_auto_send_receipt !== undefined;
     if (touchesOwnerOnly && guard.access.role !== "owner") {
       return NextResponse.json(
         {
@@ -208,6 +212,10 @@ export async function PATCH(req: Request) {
     if (d.default_due_days !== undefined) updates.default_due_days = d.default_due_days;
     if (d.max_cash_out_without_pin !== undefined) updates.max_cash_out_without_pin = d.max_cash_out_without_pin;
     if (d.receipt_paper_width !== undefined) updates.receipt_paper_width = d.receipt_paper_width;
+    if (d.whatsapp_mode !== undefined) updates.whatsapp_mode = d.whatsapp_mode;
+    if (d.whatsapp_auto_send_receipt !== undefined) {
+      updates.whatsapp_auto_send_receipt = d.whatsapp_auto_send_receipt;
+    }
     if (d.shop_state_code !== undefined) updates.shop_state_code = d.shop_state_code || null;
     if (d.show_public_prices !== undefined) updates.show_public_prices = d.show_public_prices;
     if (d.max_discount_pct !== undefined) updates.max_discount_pct = d.max_discount_pct;

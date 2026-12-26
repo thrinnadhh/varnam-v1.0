@@ -13,6 +13,11 @@ import { verifyPinHash } from "@/lib/pin-hash";
 import { recordAuditLog } from "@/lib/audit/logger";
 import { mapRpcErrorToHttpStatus } from "@/lib/qr-tokens";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import {
+  buildReceiptTemplateParams,
+  getWhatsAppRuntimeConfig,
+  sendWhatsAppTemplate,
+} from "@/lib/whatsapp/cloud-api";
 import type { CheckoutRpcResult } from "@/types/database";
 
 const checkoutV2Schema = z.object({
@@ -303,6 +308,39 @@ export async function POST(req: Request) {
           summary: `Billed ${result.transaction_id} · ₹${result.grand_total}`,
         }),
       ]);
+
+      // Non-blocking WhatsApp Cloud API receipt (never fails checkout)
+      if (parsed.data.customer_phone?.trim()) {
+        void (async () => {
+          try {
+            const { data: waCfg } = await admin
+              .from("shops")
+              .select("whatsapp_mode, whatsapp_auto_send_receipt")
+              .eq("id", access.shopId)
+              .maybeSingle();
+            if (waCfg?.whatsapp_mode === "cloud_api" && waCfg?.whatsapp_auto_send_receipt) {
+              const waRuntime = getWhatsAppRuntimeConfig();
+              const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || "https://vastramqr.com").replace(/\/+$/, "");
+              await sendWhatsAppTemplate({
+                shopId: access.shopId,
+                idempotencyKey: `receipt:${result.invoice_id}:${parsed.data.customer_phone!.replace(/\D/g, "")}`,
+                eventType: "receipt",
+                templateName: waRuntime.tplReceipt,
+                recipientPhone: parsed.data.customer_phone!,
+                referenceId: result.invoice_id,
+                bodyParameters: buildReceiptTemplateParams({
+                  shopName: access.shop.name,
+                  invoiceNumber: result.invoice_number,
+                  grandTotal: Number(result.grand_total ?? 0),
+                  receiptUrl: `${appOrigin}/r/${result.public_token}`,
+                }),
+              });
+            }
+          } catch (waErr) {
+            console.warn("[whatsapp] non-blocking receipt send skipped:", waErr);
+          }
+        })();
+      }
     }
 
     return NextResponse.json(

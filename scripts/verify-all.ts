@@ -32,6 +32,11 @@ import {
   normalizeSaasBillingCycle,
   normalizeSaasPlanCode,
 } from "../src/lib/payments/plans";
+import {
+  normalizeIndianWhatsAppPhone,
+  shouldAdvanceWhatsAppStatus,
+  verifyMetaWebhookSignature,
+} from "../src/lib/whatsapp/cloud-api";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
@@ -604,6 +609,58 @@ async function main() {
   assert.equal(normalizeSaasPlanCode("invalid-plan"), null);
   assert.equal(normalizeSaasBillingCycle("yearly"), "annual");
   console.log("✓ Cashfree HMAC-SHA256 webhook, replay window, renewal stacking & plan pricing tests passed");
+
+  // 17. Meta WhatsApp Cloud API: Phone Normalizer, HMAC Webhook & Status Progression Guard
+  assert.equal(normalizeIndianWhatsAppPhone("9876543210"), "919876543210");
+  assert.equal(normalizeIndianWhatsAppPhone("+91 98765-43210"), "919876543210");
+  assert.equal(normalizeIndianWhatsAppPhone("09876543210"), "919876543210");
+  assert.equal(normalizeIndianWhatsAppPhone("919876543210"), "919876543210");
+  assert.equal(normalizeIndianWhatsAppPhone("12345"), null, "Short number must return null");
+  assert.equal(normalizeIndianWhatsAppPhone("1234567890"), null, "Non-mobile leading digit must return null");
+
+  const waSecret = "meta_wa_secret_xyz";
+  const waRaw = JSON.stringify({ entry: [{ changes: [{ value: { statuses: [{ id: "wamid.1", status: "delivered" }] } }] }] });
+  const waKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(waSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const waHex = Array.from(
+    new Uint8Array(await crypto.subtle.sign("HMAC", waKey, new TextEncoder().encode(waRaw)))
+  )
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const waSig = `sha256=${waHex}`;
+
+  assert.equal(
+    (await verifyMetaWebhookSignature({ rawBody: waRaw, signatureHeader: waSig, appSecret: waSecret })).valid,
+    true,
+    "Valid Meta x-hub-signature-256 must pass"
+  );
+  assert.equal(
+    (await verifyMetaWebhookSignature({ rawBody: waRaw + "x", signatureHeader: waSig, appSecret: waSecret })).valid,
+    false,
+    "Tampered body must fail Meta signature check"
+  );
+  assert.equal(
+    (await verifyMetaWebhookSignature({ rawBody: waRaw, signatureHeader: waSig, appSecret: "wrong" })).valid,
+    false,
+    "Wrong Meta secret must fail"
+  );
+  assert.equal(
+    (await verifyMetaWebhookSignature({ rawBody: waRaw, signatureHeader: "", appSecret: waSecret })).valid,
+    false,
+    "Missing Meta signature header must fail"
+  );
+
+  assert.equal(shouldAdvanceWhatsAppStatus("sent", "delivered"), true);
+  assert.equal(shouldAdvanceWhatsAppStatus("delivered", "read"), true);
+  assert.equal(shouldAdvanceWhatsAppStatus("read", "delivered"), false, "read must never regress to delivered");
+  assert.equal(shouldAdvanceWhatsAppStatus("read", "sent"), false, "read must never regress to sent");
+  assert.equal(shouldAdvanceWhatsAppStatus("delivered", "sent"), false, "delivered must never regress to sent");
+  console.log("✓ Meta WhatsApp phone normalizer, HMAC-SHA256 webhook & status guard tests passed");
 
   console.log("\nAll automated verification checks passed!");
 }

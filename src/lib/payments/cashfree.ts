@@ -2,6 +2,11 @@ import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { cacheKeys } from "@/lib/cache";
 import { safeDel } from "@/lib/redis";
 import { getSaasPlanPrice, normalizeSaasBillingCycle, normalizeSaasPlanCode } from "@/lib/payments/plans";
+import {
+  buildPlanActivatedTemplateParams,
+  getWhatsAppRuntimeConfig,
+  sendWhatsAppTemplate,
+} from "@/lib/whatsapp/cloud-api";
 
 export type CashfreeEnv = "sandbox" | "production";
 
@@ -323,6 +328,45 @@ export async function activateShopPlanFromOrder(params: {
   }
 
   await safeDel(cacheKeys.subShop(orderRow.shop_id as string));
+
+  // Non-blocking WhatsApp notification on first activation only
+  if (!out.already_processed && out.shop_id) {
+    void (async () => {
+      try {
+        const { data: shop } = await admin
+          .from("shops")
+          .select("name, phone")
+          .eq("id", out.shop_id!)
+          .maybeSingle();
+        if (shop?.phone) {
+          const waCfg = getWhatsAppRuntimeConfig();
+          const expiry = out.period_end
+            ? new Date(out.period_end).toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })
+            : "Active";
+          await sendWhatsAppTemplate({
+            shopId: out.shop_id!,
+            idempotencyKey: `plan_activated:${params.cfOrderId}`,
+            eventType: "plan_activated",
+            templateName: waCfg.tplPlanActivated,
+            recipientPhone: shop.phone as string,
+            referenceId: params.cfOrderId,
+            bodyParameters: buildPlanActivatedTemplateParams({
+              shopName: (shop.name as string) || "Boutique",
+              planName: (out.plan_code || planCode).toUpperCase(),
+              billingCycle: out.billing_cycle || cycle,
+              expiryDate: expiry,
+            }),
+          });
+        }
+      } catch (waErr) {
+        console.warn("[whatsapp] plan_activated notification skipped:", waErr);
+      }
+    })();
+  }
 
   return {
     ok: true,
