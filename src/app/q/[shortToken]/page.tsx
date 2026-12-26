@@ -1,7 +1,8 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Lock } from "lucide-react";
+import Link from "next/link";
 import { CustomerFloorView } from "@/components/floor/CustomerFloorView";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import { canShowStaffControlsOnQr } from "@/lib/qr-access";
@@ -50,6 +51,49 @@ export default function QrScanPage({
     return (
       <main className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+      </main>
+    );
+  }
+
+  if (payload.state === "private_tag") {
+    const isOtherShop = payload.viewer_state === "other_shop";
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-center">
+        <div className="w-full max-w-sm rounded-3xl border border-[var(--line)] bg-white p-8 shadow-sm">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-[#B45309]">
+            <Lock className="h-6 w-6" />
+          </div>
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-wide text-[#B45309]">
+            {payload.shop?.name || "Private Showroom"}
+          </p>
+          <h1 className="mt-1 font-serif text-xl font-bold text-[var(--ink)]">
+            {isOtherShop
+              ? "This tag belongs to another showroom"
+              : "This garment tag is restricted to showroom staff"}
+          </h1>
+          <p className="mt-2 text-xs text-[var(--muted)]">
+            {isOtherShop
+              ? "Switch to your own showroom dashboard to continue."
+              : "Sign in with your showroom staff account to view photos, sizes, and price."}
+          </p>
+          <div className="mt-5">
+            {isOtherShop ? (
+              <Link
+                href={user?.defaultHome || "/sales"}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#1C1917] px-4 text-xs font-bold text-white"
+              >
+                Back to My Dashboard
+              </Link>
+            ) : (
+              <Link
+                href={`/login?next=${encodeURIComponent(`/q/${shortToken}`)}`}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#B45309] px-4 text-xs font-bold text-white"
+              >
+                Staff Sign In
+              </Link>
+            )}
+          </div>
+        </div>
       </main>
     );
   }

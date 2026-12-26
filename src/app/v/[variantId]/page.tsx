@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Share2, ArrowLeft } from "lucide-react";
+import { Loader2, Lock, Share2, ArrowLeft } from "lucide-react";
 import { formatInr } from "@/lib/billing-math";
 import type { PublicVariantResponse } from "@/types/database";
 
@@ -52,6 +52,43 @@ export default function VariantPublicPage({
     );
   }
 
+  if (data.state === "private_tag") {
+    const isOtherShop = data.viewer_state === "other_shop";
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6 text-center">
+        <div className="w-full max-w-sm rounded-3xl border border-[var(--line)] bg-white p-8 shadow-sm">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-[#B45309]">
+            <Lock className="h-6 w-6" />
+          </div>
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-wide text-[#B45309]">
+            {data.shop?.name || "Private Showroom"}
+          </p>
+          <h1 className="mt-1 font-serif text-xl font-bold text-[var(--ink)]">
+            {isOtherShop
+              ? "This tag belongs to another showroom"
+              : "This garment tag is restricted to showroom staff"}
+          </h1>
+          <div className="mt-5">
+            <Link
+              href={isOtherShop ? "/sales" : `/login?next=${encodeURIComponent(`/v/${variantId}`)}`}
+              className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#B45309] px-4 text-xs font-bold text-white"
+            >
+              {isOtherShop ? "Back to My Dashboard" : "Staff Sign In"}
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!data.group || !data.variant) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] p-6 text-center">
+        <h1 className="text-lg font-bold">Design not found</h1>
+      </main>
+    );
+  }
+
   const shareUrl = typeof window !== "undefined" ? window.location.href : "";
 
   return (
@@ -85,10 +122,14 @@ export default function VariantPublicPage({
               <p className="mt-0.5 text-xs text-[var(--muted)]">{data.variant.fabric_note}</p>
             )}
           </div>
-          {data.variant.retail_price !== null && (
+          {data.variant.retail_price !== null && !data.price_hidden ? (
             <p className="text-xl font-bold tabular-nums text-[var(--ink)]">
               {formatInr(data.variant.retail_price)}
             </p>
+          ) : (
+            <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900">
+              Ask Staff for Price
+            </span>
           )}
         </div>
 

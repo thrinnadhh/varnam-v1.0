@@ -17,6 +17,7 @@ import { apiFetch, ApiError, extractApiError } from "@/lib/api/client";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { WhatsAppSettingsCard } from "@/components/admin/WhatsAppSettingsCard";
+import { QrPrivacySettingsCard } from "@/components/admin/QrPrivacySettingsCard";
 import { useShopTheme } from "@/components/theme/ThemeProvider";
 import { ThemeSettingsPanel } from "@/components/theme/ThemeSettingsPanel";
 import { DEFAULT_ALERT_PREFS, type ShopAlertPrefs } from "@/lib/theme/presets";
@@ -915,6 +916,7 @@ function AdminSettingsInner() {
           </button>
         </form>
       )}
+      <QrPrivacySettingsCard isOwner={isOwner} />
       <WhatsAppSettingsCard isOwner={isOwner} />
     </div>
   );

@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { getClientIp } from "@/lib/auth-guard";
 import { fetchPublicQrScan } from "@/lib/public-queries";
-import { cacheKeys, checkRateLimit, TTL } from "@/lib/cache";
-import { safeGet, safeSet } from "@/lib/redis";
-import type { PublicQrScanResponse } from "@/types/database";
+import { getOptionalQrViewer } from "@/lib/qr-access-server";
+import { checkRateLimit } from "@/lib/cache";
 
 export async function GET(
   req: Request,
@@ -17,23 +16,17 @@ export async function GET(
     }
 
     const { shortToken } = await context.params;
-    const key = cacheKeys.qrToken(shortToken);
-
-    const cached = await safeGet<PublicQrScanResponse>(key);
-    if (cached) {
-      return NextResponse.json(cached, {
-        headers: { "Cache-Control": "no-store", "X-Cache": "HIT" },
-      });
-    }
-
-    const data = await fetchPublicQrScan(shortToken);
+    const viewer = await getOptionalQrViewer();
+    const data = await fetchPublicQrScan(shortToken, viewer);
     if (data.state === "not_found") {
-      return NextResponse.json(data, { status: 404 });
+      return NextResponse.json(data, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
 
-    await safeSet(key, data, TTL.QR_TOKEN);
     return NextResponse.json(data, {
-      headers: { "Cache-Control": "no-store", "X-Cache": "MISS" },
+      headers: {
+        "Cache-Control": "no-store",
+        Vary: "Cookie",
+      },
     });
   } catch (err) {
     console.error("GET /api/public/qr/[shortToken] error:", err);

@@ -53,6 +53,8 @@ const patchSettingsSchema = z.object({
     .nullable()
     .or(z.literal("")),
   show_public_prices: z.boolean().optional(),
+  qr_visibility_mode: z.enum(["public", "staff_only"]).optional(),
+  qr_public_show_price: z.boolean().optional(),
   // Partial / Advance Payments & Thermal Print
   allow_partial_payments: z.boolean().optional(),
   partial_payment_min_pct: z.number().min(0).max(100).optional(),
@@ -108,7 +110,7 @@ const patchSettingsSchema = z.object({
 });
 
 const SELECT_COLS =
-  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, shop_state_code, receipt_paper_width, allow_partial_payments, partial_payment_min_pct, default_due_days, max_cash_out_without_pin, show_public_prices, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
+  "id, shop_code, name, phone, address, logo_url, upi_id, billing_mode, is_tax_inclusive, gstin, shop_state_code, receipt_paper_width, allow_partial_payments, partial_payment_min_pct, default_due_days, max_cash_out_without_pin, show_public_prices, qr_visibility_mode, qr_public_show_price, max_discount_pct, discount_pin_required, auto_unclip_on_checkout, receipt_footer, whatsapp_template, low_qr_threshold, require_price_approval, require_salesperson_on_bill, default_qr_layout, auto_lock_minutes, alert_prefs, theme_palette_id, theme_colors, theme_typography, staff_pin_hash, next_tag_seq, next_batch_no, next_invoice_seq";
 
 export async function GET(req: Request) {
   const shopId = new URL(req.url).searchParams.get("shop_id") || "";
@@ -184,7 +186,9 @@ export async function PATCH(req: Request) {
       d.default_due_days !== undefined ||
       d.max_cash_out_without_pin !== undefined ||
       d.whatsapp_mode !== undefined ||
-      d.whatsapp_auto_send_receipt !== undefined;
+      d.whatsapp_auto_send_receipt !== undefined ||
+      d.qr_visibility_mode !== undefined ||
+      d.qr_public_show_price !== undefined;
     if (touchesOwnerOnly && guard.access.role !== "owner") {
       return NextResponse.json(
         {
@@ -218,6 +222,11 @@ export async function PATCH(req: Request) {
     }
     if (d.shop_state_code !== undefined) updates.shop_state_code = d.shop_state_code || null;
     if (d.show_public_prices !== undefined) updates.show_public_prices = d.show_public_prices;
+    if (d.qr_visibility_mode !== undefined) updates.qr_visibility_mode = d.qr_visibility_mode;
+    if (d.qr_public_show_price !== undefined) {
+      updates.qr_public_show_price = d.qr_public_show_price;
+      updates.show_public_prices = d.qr_public_show_price;
+    }
     if (d.max_discount_pct !== undefined) updates.max_discount_pct = d.max_discount_pct;
     if (d.discount_pin_required !== undefined) updates.discount_pin_required = d.discount_pin_required;
     if (d.auto_unclip_on_checkout !== undefined) updates.auto_unclip_on_checkout = d.auto_unclip_on_checkout;

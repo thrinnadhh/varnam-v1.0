@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { fetchPublicVariant } from "@/lib/public-queries";
+import { getOptionalQrViewer } from "@/lib/qr-access-server";
 
 export async function GET(
   _req: Request,
@@ -7,12 +8,16 @@ export async function GET(
 ) {
   try {
     const { variantId } = await context.params;
-    const data = await fetchPublicVariant(variantId);
+    const viewer = await getOptionalQrViewer();
+    const data = await fetchPublicVariant(variantId, viewer);
     if (!data) {
       return NextResponse.json({ error: "Variant not found" }, { status: 404 });
     }
     return NextResponse.json(data, {
-      headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" },
+      headers: {
+        "Cache-Control": "no-store",
+        Vary: "Cookie",
+      },
     });
   } catch (err) {
     console.error("GET /api/public/variants/[variantId] error:", err);

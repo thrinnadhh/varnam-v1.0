@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { canShowStaffControlsOnQr } from "../src/lib/qr-access";
+import { canShowStaffControlsOnQr, resolveQrAccessPolicy } from "../src/lib/qr-access";
 import {
   canApprovePricesForMember,
   canManageTargetRole,
@@ -215,5 +215,57 @@ for (const rel of [
   assert.ok(txt.includes('.eq("shop_id",'), `${rel} must strictly filter by shop_id`);
 }
 console.log("PASS: Cross-tenant QR visibility & internal scanner shop_id isolation");
+
+// 15. Owner-Controlled 3-Mode QR Privacy & Price Visibility Matrix
+{
+  const s1Sales = { shopId: "s1", shopCode: "SHOP1", role: "salesperson", isActive: true };
+  const s1Owner = { shopId: "s1", shopCode: "SHOP1", role: "owner", isActive: true };
+  const s2Sales = { shopId: "s2", shopCode: "SHOP2", role: "salesperson", isActive: true };
+  const s2Admin = { shopId: "s2", shopCode: "SHOP2", role: "admin", isActive: true };
+  const s2Owner = { shopId: "s2", shopCode: "SHOP2", role: "owner", isActive: true };
+
+  // Mode 1: public + show_price: true
+  for (const outsider of [null, s2Sales, s2Admin, s2Owner]) {
+    const p = resolveQrAccessPolicy({ qrVisibilityMode: "public", qrPublicShowPrice: true, viewer: outsider, qrShopId: "s1", qrShopCode: "SHOP1" });
+    assert.equal(p.canViewGarment, true);
+    assert.equal(p.canViewSellingPrice, true);
+    assert.equal(p.canViewCostPrice, false);
+    assert.equal(p.canShowStaffControls, false);
+  }
+  // Mode 2: public + show_price: false
+  for (const outsider of [null, s2Sales, s2Admin, s2Owner]) {
+    const p = resolveQrAccessPolicy({ qrVisibilityMode: "public", qrPublicShowPrice: false, viewer: outsider, qrShopId: "s1", qrShopCode: "SHOP1" });
+    assert.equal(p.canViewGarment, true);
+    assert.equal(p.canViewSellingPrice, false, "Outsider must NOT see price when qr_public_show_price=false");
+    assert.equal(p.canViewCostPrice, false);
+    assert.equal(p.canShowStaffControls, false);
+  }
+  const m2Staff = resolveQrAccessPolicy({ qrVisibilityMode: "public", qrPublicShowPrice: false, viewer: s1Sales, qrShopId: "s1", qrShopCode: "SHOP1" });
+  assert.equal(m2Staff.canViewSellingPrice, true, "Shop 1 staff must still see selling price");
+  assert.equal(m2Staff.canViewCostPrice, false);
+  const m2Owner = resolveQrAccessPolicy({ qrVisibilityMode: "public", qrPublicShowPrice: false, viewer: s1Owner, qrShopId: "s1", qrShopCode: "SHOP1" });
+  assert.equal(m2Owner.canViewSellingPrice, true);
+  assert.equal(m2Owner.canViewCostPrice, true);
+
+  // Mode 3: staff_only
+  for (const outsider of [null, s2Sales, s2Admin, s2Owner]) {
+    const p = resolveQrAccessPolicy({ qrVisibilityMode: "staff_only", qrPublicShowPrice: true, viewer: outsider, qrShopId: "s1", qrShopCode: "SHOP1" });
+    assert.equal(p.canViewGarment, false, "Outsider must NOT view garment in staff_only mode");
+    assert.equal(p.canViewSellingPrice, false);
+    assert.equal(p.canViewCostPrice, false);
+    assert.equal(p.canShowStaffControls, false);
+  }
+  const m3Staff = resolveQrAccessPolicy({ qrVisibilityMode: "staff_only", qrPublicShowPrice: false, viewer: s1Sales, qrShopId: "s1", qrShopCode: "SHOP1" });
+  assert.equal(m3Staff.canViewGarment, true);
+  assert.equal(m3Staff.canViewSellingPrice, true);
+  assert.equal(m3Staff.canViewCostPrice, false);
+  assert.equal(m3Staff.canShowStaffControls, true);
+  const m3Owner = resolveQrAccessPolicy({ qrVisibilityMode: "staff_only", qrPublicShowPrice: false, viewer: s1Owner, qrShopId: "s1", qrShopCode: "SHOP1" });
+  assert.equal(m3Owner.canViewGarment, true);
+  assert.equal(m3Owner.canViewSellingPrice, true);
+  assert.equal(m3Owner.canViewCostPrice, true);
+  assert.equal(m3Owner.canShowStaffControls, true);
+}
+console.log("PASS: 3-mode QR privacy & price-hiding matrix (public, hide price, staff_only)");
 
 console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

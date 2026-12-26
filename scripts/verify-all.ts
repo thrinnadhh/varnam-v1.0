@@ -122,8 +122,8 @@ async function main() {
   const publicCardWithFlagFalse = toPublicVariantCard(rawVariant, rawGroup, false);
   assert.equal(
     publicCardWithFlagFalse.retail_price,
-    1450,
-    "Selling price must remain visible to customers on scan/product cards"
+    null,
+    "Selling price must be hidden when owner sets qr_public_show_price=false"
   );
   assert.ok(
     !JSON.stringify(publicCardWithFlagFalse).includes("cost_price"),
@@ -743,6 +743,32 @@ async function main() {
   }
   assert.ok(mig034.includes("INSERT INTO public.shop_subscriptions"), "034 must sync shop_subscriptions");
   console.log("✓ Discounted ₹2,500 slab re-evaluation & Cashfree plan-column sync checks passed");
+
+  // 21. Public Variant Price-Stripping Regression Check (showPrices === false -> retail_price === null)
+  const hiddenPriceCard = toPublicVariantCard(
+    {
+      id: "v-1",
+      group_id: "g-1",
+      color_label: "Ivory",
+      image_urls: ["https://cdn.vastramqr.com/shops/S1/a.webp"],
+      retail_price: 4950,
+      fabric_override: null,
+      dress_items: [{ id: "i-1", size_code: "M", status: "available" }],
+    },
+    {
+      id: "g-1",
+      shop_id: "s-1",
+      group_code: "G-1",
+      title: "Silk Kurti",
+      category: "Kurti",
+      fabric_note: "Silk",
+      base_price: 4500,
+    },
+    false
+  );
+  assert.equal(hiddenPriceCard.retail_price, null, "toPublicVariantCard must null retail_price when showPrices=false");
+  assert.equal(hiddenPriceCard.is_price_override, false);
+  console.log("✓ Public variant price-stripping check passed (showPrices=false -> null)");
 
   console.log("\nAll automated verification checks passed!");
 }

@@ -1,4 +1,5 @@
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import { resolveQrAccessPolicy, type QrViewerContext } from "@/lib/qr-access";
 import type {
   PublicGroupInfo,
   PublicQrScanResponse,
@@ -38,6 +39,8 @@ interface RawShopRow {
   phone: string | null;
   address: string | null;
   show_public_prices: boolean;
+  qr_visibility_mode?: "public" | "staff_only" | null;
+  qr_public_show_price?: boolean | null;
   billing_mode: "simple_receipt" | "tax_invoice";
   gstin: string | null;
 }
@@ -86,6 +89,8 @@ function toPublicShop(shop: RawShopRow): PublicShopInfo {
     phone: shop.phone,
     address: shop.address,
     show_public_prices: shop.show_public_prices,
+    qr_visibility_mode: shop.qr_visibility_mode === "staff_only" ? "staff_only" : "public",
+    qr_public_show_price: shop.qr_public_show_price !== false,
   };
 }
 
@@ -116,16 +121,19 @@ export function toPublicVariantCard(
     id: variant.id,
     color_label: variant.color_label,
     image_urls: variant.image_urls ?? [],
-    retail_price: Number.isFinite(retail) ? retail : null,
+    retail_price: showPrices && Number.isFinite(retail) ? retail : null,
     approval_status: variant.approval_status ?? "approved",
     fabric_note: variant.fabric_override ?? group.fabric_note ?? null,
-    is_price_override: Math.abs(retail - base) > 0.01,
+    is_price_override: showPrices ? Math.abs(retail - base) > 0.01 : false,
     sizes,
     available_count: availableCount,
   };
 }
 
-export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrScanResponse> {
+export async function fetchPublicQrScan(
+  shortToken: string,
+  viewer?: QrViewerContext | null
+): Promise<PublicQrScanResponse> {
   const normalized = shortToken.trim().toUpperCase();
   const admin = createAdminSupabaseClient();
 
@@ -149,16 +157,40 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
 
   const { data: shop } = await admin
     .from("shops")
-    .select("id, shop_code, name, phone, address, show_public_prices, billing_mode, gstin")
+    .select("id, shop_code, name, phone, address, show_public_prices, qr_visibility_mode, qr_public_show_price, billing_mode, gstin")
     .eq("id", tag.shop_id)
     .single();
 
-  const publicShop = shop ? toPublicShop(shop as RawShopRow) : null;
+  const typedShopRow = shop as RawShopRow | null;
+  const publicShop = typedShopRow ? toPublicShop(typedShopRow) : null;
+  const policy = resolveQrAccessPolicy({
+    qrVisibilityMode: typedShopRow?.qr_visibility_mode,
+    qrPublicShowPrice: typedShopRow?.qr_public_show_price ?? typedShopRow?.show_public_prices,
+    viewer,
+    qrShopId: typedShopRow?.id,
+    qrShopCode: typedShopRow?.shop_code,
+  });
+
   const tagSummary = {
     tag_code: tag.tag_code as string,
     short_token: tag.short_token as string,
     status: tag.status as QrTagStatus,
   };
+
+  // Strict server-side lock: staff_only returns ZERO garment/image/price data to outsiders
+  if (!policy.canViewGarment) {
+    return {
+      state: "private_tag",
+      viewer_state: policy.viewerState,
+      price_hidden: true,
+      tag: tagSummary,
+      shop: publicShop ? { shop_code: publicShop.shop_code, name: publicShop.name, phone: null, address: null, show_public_prices: false, qr_visibility_mode: "staff_only", qr_public_show_price: false } : null,
+      group: null,
+      scanned_item: null,
+      scanned_variant: null,
+      sibling_variants: [],
+    };
+  }
 
   if (tag.status === "lost" || tag.status === "damaged" || tag.status === "retired") {
     return {
@@ -248,7 +280,7 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
     .eq("group_id", group.id)
     .order("created_at", { ascending: true });
 
-  const showPrices = Boolean((shop as RawShopRow).show_public_prices);
+  const showPrices = policy.canViewSellingPrice;
   const typedGroup = group as RawGroupRow;
   const rawGroupVariants = (groupVariants ?? []) as Array<RawVariantRow & { is_archived?: boolean | null }>;
   const allCards = rawGroupVariants.map((v) =>
@@ -267,6 +299,8 @@ export async function fetchPublicQrScan(shortToken: string): Promise<PublicQrSca
 
   return {
     state: item.status === "sold" ? "sold_item" : "available_item",
+    viewer_state: policy.viewerState,
+    price_hidden: !showPrices,
     tag: tagSummary,
     shop: publicShop,
     group: toPublicGroup(typedGroup, showPrices),
@@ -297,7 +331,10 @@ function maskEmail(email: string | null | undefined): string | null {
   return `${trimmed[0]}***@${domain}`;
 }
 
-export async function fetchPublicVariant(variantId: string): Promise<PublicVariantResponse | null> {
+export async function fetchPublicVariant(
+  variantId: string,
+  viewer?: QrViewerContext | null
+): Promise<PublicVariantResponse | null> {
   const admin = createAdminSupabaseClient();
 
   const { data: variant } = await admin
@@ -313,7 +350,7 @@ export async function fetchPublicVariant(variantId: string): Promise<PublicVaria
   const [{ data: shop }, { data: group }, { data: groupVariants }] = await Promise.all([
     admin
       .from("shops")
-      .select("id, shop_code, name, phone, address, show_public_prices, billing_mode, gstin")
+      .select("id, shop_code, name, phone, address, show_public_prices, qr_visibility_mode, qr_public_show_price, billing_mode, gstin")
       .eq("id", variant.shop_id)
       .single(),
     admin
@@ -334,7 +371,36 @@ export async function fetchPublicVariant(variantId: string): Promise<PublicVaria
 
   if (!shop || !group) return null;
 
-  const showPrices = Boolean((shop as RawShopRow).show_public_prices);
+  const typedShop = shop as RawShopRow;
+  const policy = resolveQrAccessPolicy({
+    qrVisibilityMode: typedShop.qr_visibility_mode,
+    qrPublicShowPrice: typedShop.qr_public_show_price ?? typedShop.show_public_prices,
+    viewer,
+    qrShopId: typedShop.id,
+    qrShopCode: typedShop.shop_code,
+  });
+
+  if (!policy.canViewGarment) {
+    return {
+      state: "private_tag",
+      viewer_state: policy.viewerState,
+      price_hidden: true,
+      shop: {
+        shop_code: typedShop.shop_code,
+        name: typedShop.name,
+        phone: null,
+        address: null,
+        show_public_prices: false,
+        qr_visibility_mode: "staff_only",
+        qr_public_show_price: false,
+      },
+      group: null,
+      variant: null,
+      sibling_variants: [],
+    };
+  }
+
+  const showPrices = policy.canViewSellingPrice;
   const typedGroup = group as RawGroupRow;
   const allCards = ((groupVariants ?? []) as RawVariantRow[]).map((v) =>
     toPublicVariantCard(v, typedGroup, showPrices)
@@ -343,7 +409,10 @@ export async function fetchPublicVariant(variantId: string): Promise<PublicVaria
   if (!target) return null;
 
   return {
-    shop: toPublicShop(shop as RawShopRow),
+    state: "available",
+    viewer_state: policy.viewerState,
+    price_hidden: !showPrices,
+    shop: toPublicShop(typedShop),
     group: toPublicGroup(typedGroup, showPrices),
     variant: target,
     sibling_variants: allCards.filter((c) => c.id !== variant.id && c.available_count > 0),

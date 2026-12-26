@@ -225,10 +225,14 @@ export interface PublicShopInfo {
   phone: string | null;
   address: string | null;
   show_public_prices: boolean;
+  qr_visibility_mode?: "public" | "staff_only";
+  qr_public_show_price?: boolean;
 }
 
 export interface PublicQrScanResponse {
-  state: "available_item" | "sold_item" | "unassigned_tag" | "deactivated_tag" | "not_found";
+  state: "available_item" | "sold_item" | "unassigned_tag" | "deactivated_tag" | "not_found" | "private_tag";
+  viewer_state?: "same_shop" | "unauthenticated" | "other_shop";
+  price_hidden?: boolean;
   tag: {
     tag_code: string;
     short_token: string;
@@ -246,9 +250,12 @@ export interface PublicQrScanResponse {
 }
 
 export interface PublicVariantResponse {
+  state?: "available" | "private_tag";
+  viewer_state?: "same_shop" | "unauthenticated" | "other_shop";
+  price_hidden?: boolean;
   shop: PublicShopInfo;
-  group: PublicGroupInfo;
-  variant: PublicVariantCard;
+  group: PublicGroupInfo | null;
+  variant: PublicVariantCard | null;
   sibling_variants: PublicVariantCard[];
 }
 
