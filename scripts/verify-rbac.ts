@@ -268,4 +268,16 @@ console.log("PASS: Cross-tenant QR visibility & internal scanner shop_id isolati
 }
 console.log("PASS: 3-mode QR privacy & price-hiding matrix (public, hide price, staff_only)");
 
+// 16. Swarm Phase 2 Regressions: /admin/subscription Owner-only + /intake billing/config gating
+assert.equal(canAccessRoute("owner", "/admin/subscription"), true, "Owner must access /admin/subscription");
+assert.equal(canAccessRoute("admin", "/admin/subscription"), false, "Admin must NOT access /admin/subscription");
+assert.equal(canAccessRoute("salesperson", "/admin/subscription"), false, "Salesperson must NOT access /admin/subscription");
+assert.equal(canAccessRoute("billing_manager", "/admin/subscription"), false, "Cashier must NOT access /admin/subscription");
+const rapidPairSrc = fs.readFileSync(path.join(process.cwd(), "src/components/intake/RapidPairWorkflow.tsx"), "utf8");
+assert.ok(
+  rapidPairSrc.includes('hasPermission(staffRole, "billing:checkout")'),
+  "RapidPairWorkflow must gate /api/billing/config behind billing:checkout permission"
+);
+console.log("PASS: /admin/subscription Owner-only route & /intake billing/config gating");
+
 console.log("=== ALL RBAC VERIFICATION CHECKS PASSED ===");

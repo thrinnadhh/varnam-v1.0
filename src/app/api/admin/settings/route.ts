@@ -195,7 +195,7 @@ export async function PATCH(req: Request) {
           error: {
             code: "OWNER_ONLY_SETTING",
             message:
-              "Forbidden: Only the Shop Owner can modify UPI ID, GSTIN, billing mode, partial payment rules, handover PIN, discount caps, price approval rules, or auto-lock timer.",
+              "Forbidden: Only the Shop Owner can modify UPI ID, GSTIN, billing mode, partial payment rules, handover PIN, discount caps, price approval rules, auto-lock timer, QR privacy, or WhatsApp settings.",
           },
         },
         { status: 403 }

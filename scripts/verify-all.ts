@@ -770,6 +770,16 @@ async function main() {
   assert.equal(hiddenPriceCard.is_price_override, false);
   console.log("✓ Public variant price-stripping check passed (showPrices=false -> null)");
 
+  // 22. Postgres create_checkout_invoice ₹2,500 Discount Slab Re-Evaluation Check (038)
+  const mig038 = fs.readFileSync(
+    path.join(process.cwd(), "supabase/migrations/038_gst_discount_slab_reeval.sql"),
+    "utf8"
+  );
+  assert.ok(mig038.includes("/ 1.05, 2) ELSE"), "038 must compute inclusive 5% taxable value before ₹2,500 check");
+  assert.ok(mig038.includes("> 2500 THEN"), "038 must branch on statutory ₹2,500 threshold");
+  assert.ok(/SECURITY DEFINER/i.test(mig038), "038 create_checkout_invoice must stay SECURITY DEFINER");
+  console.log("✓ Postgres 038 ₹2,500 discounted GST slab re-evaluation check passed");
+
   console.log("\nAll automated verification checks passed!");
 }
 

@@ -137,6 +137,9 @@ export function canAccessRoute(state: EffectiveAccessState | string, pathname: s
   if (pathname.startsWith("/admin/settings")) {
     return hasPermission(eff, "settings:shop_ops_edit") || hasPermission(eff, "settings:shop_edit");
   }
+  if (pathname === "/admin/subscription" || pathname.startsWith("/admin/subscription/")) {
+    return hasPermission(eff, "settings:shop_edit");
+  }
   if (pathname === "/super-admin" || pathname.startsWith("/super-admin/")) {
     return false;
   }

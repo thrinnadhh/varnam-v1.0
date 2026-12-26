@@ -50,6 +50,7 @@ export function RapidPairWorkflow({
   const [isTaxInclusive, setIsTaxInclusive] = useState(true);
 
   useEffect(() => {
+    if (!staffRole || !hasPermission(staffRole, "billing:checkout")) return;
     let active = true;
     fetch("/api/billing/config", { cache: "no-store" })
       .then(async (r) =>
@@ -64,7 +65,7 @@ export function RapidPairWorkflow({
     return () => {
       active = false;
     };
-  }, []);
+  }, [staffRole]);
 
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
