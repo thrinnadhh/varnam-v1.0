@@ -715,6 +715,35 @@ async function main() {
   }
   console.log("✓ Login redirect sanitizer & shop_txn_sequences SECURITY DEFINER checks passed");
 
+  // 20. Discounted ₹2,500 Apparel GST Slab Re-Evaluation & Cashfree Plan Sync Regression Check
+  const discTo2500 = computeCheckoutTotals({
+    items: [{ description: "Lehenga", hsn_code: "6204", qty: 1, unit_price: 2800, discount_amount: 300, tax_rate: 18 }],
+    billDiscountAmount: 0,
+    billingMode: "tax_invoice",
+    isTaxInclusive: true,
+  });
+  assert.equal(discTo2500.lines[0].tax_rate, 5, "₹2,800 discounted to ₹2,500 incl. (HSN 6204) must drop to 5% GST");
+  assert.equal(discTo2500.lines[0].taxable_value, 2380.95);
+  assert.equal(discTo2500.tax_total, 119.05);
+
+  const staysAbove2625 = computeCheckoutTotals({
+    items: [{ description: "Bridal Kurti", hsn_code: "6204", qty: 1, unit_price: 2800, discount_amount: 100, tax_rate: 18 }],
+    billDiscountAmount: 0,
+    billingMode: "tax_invoice",
+    isTaxInclusive: true,
+  });
+  assert.equal(staysAbove2625.lines[0].tax_rate, 18, "₹2,800 discounted to ₹2,700 incl. (HSN 6204) must stay 18% GST");
+
+  const mig034 = fs.readFileSync(
+    path.join(process.cwd(), "supabase/migrations/034_cashfree_saas_subscriptions.sql"),
+    "utf8"
+  );
+  for (const col of ["plan_code", "subscription_status", "plan_billing_cycle", "plan_expires_at"]) {
+    assert.ok(mig034.includes(col), `034 activate_shop_plan_from_order must sync shops.${col}`);
+  }
+  assert.ok(mig034.includes("INSERT INTO public.shop_subscriptions"), "034 must sync shop_subscriptions");
+  console.log("✓ Discounted ₹2,500 slab re-evaluation & Cashfree plan-column sync checks passed");
+
   console.log("\nAll automated verification checks passed!");
 }
 

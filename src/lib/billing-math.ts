@@ -1,8 +1,10 @@
 import type { BillingMode, PaymentMethod } from "@/types/database";
+import { suggestApparelGstRateFromTagPrice } from "@/lib/gst-hsn";
 
 export interface CheckoutLineDraft {
   dress_item_id?: string | null;
   description: string;
+  hsn_code?: string | null;
   qty: number;
   unit_price: number;
   discount_amount: number;
@@ -97,17 +99,27 @@ export function computeCheckoutTotals(params: {
     remainingBillDisc = round2(remainingBillDisc - share);
 
     const afterBillDisc = round2(line.netBeforeBill - share);
+    // Statutory ₹2,500 apparel slab re-evaluation on discounted per-piece value
+    const effectiveTaxRate =
+      billingMode === "tax_invoice" && line.hsn_code?.trim() && line.taxRate > 0
+        ? suggestApparelGstRateFromTagPrice(
+            line.hsn_code,
+            round2(afterBillDisc / Math.max(1, line.qty)),
+            isTaxInclusive
+          )
+        : line.taxRate;
+
     let taxAmount = 0;
     let taxableValue = afterBillDisc;
     let lineTotal = afterBillDisc;
 
-    if (billingMode === "tax_invoice" && line.taxRate > 0) {
+    if (billingMode === "tax_invoice" && effectiveTaxRate > 0) {
       if (isTaxInclusive) {
-        taxAmount = round2((afterBillDisc * line.taxRate) / (100 + line.taxRate));
+        taxAmount = round2((afterBillDisc * effectiveTaxRate) / (100 + effectiveTaxRate));
         taxableValue = round2(afterBillDisc - taxAmount);
         lineTotal = afterBillDisc;
       } else {
-        taxAmount = round2((afterBillDisc * line.taxRate) / 100);
+        taxAmount = round2((afterBillDisc * effectiveTaxRate) / 100);
         lineTotal = round2(afterBillDisc + taxAmount);
       }
     }
@@ -118,10 +130,11 @@ export function computeCheckoutTotals(params: {
     return {
       dress_item_id: line.dress_item_id ?? null,
       description: line.description,
+      hsn_code: line.hsn_code ?? null,
       qty: line.qty,
       unit_price: line.unit_price,
       discount_amount: line.discount_amount,
-      tax_rate: line.taxRate,
+      tax_rate: effectiveTaxRate,
       gross: line.gross,
       total_discount: round2(line.discount_amount + share),
       taxable_value: taxableValue,

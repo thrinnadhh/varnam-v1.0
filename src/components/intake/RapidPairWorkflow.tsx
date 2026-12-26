@@ -47,6 +47,24 @@ export function RapidPairWorkflow({
   const [hsnCode, setHsnCode] = useState("6204");
   const [taxRate, setTaxRate] = useState("5");
   const [taxRateManual, setTaxRateManual] = useState(false);
+  const [isTaxInclusive, setIsTaxInclusive] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/billing/config", { cache: "no-store" })
+      .then(async (r) =>
+        r.ok ? ((await r.json()) as { is_tax_inclusive?: boolean }) : null
+      )
+      .then((cfg) => {
+        if (active && typeof cfg?.is_tax_inclusive === "boolean") {
+          setIsTaxInclusive(cfg.is_tax_inclusive);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -455,7 +473,7 @@ export function RapidPairWorkflow({
                 const nextPrice = e.target.value;
                 setRetailPrice(nextPrice);
                 if (!taxRateManual && hsnCode.trim()) {
-                  setTaxRate(String(suggestApparelGstRateFromTagPrice(hsnCode, Number(nextPrice || 0), true)));
+                  setTaxRate(String(suggestApparelGstRateFromTagPrice(hsnCode, Number(nextPrice || 0), isTaxInclusive)));
                 }
               }}
               className="rounded-xl border border-[var(--line)] px-3 py-2 text-xs"
@@ -483,7 +501,7 @@ export function RapidPairWorkflow({
                       if (!code) return;
                       setHsnCode(code);
                       setTaxRateManual(false);
-                      setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), true)));
+                      setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), isTaxInclusive)));
                     }}
                     className="min-w-0 flex-1 rounded-xl border border-[var(--line)] bg-white px-2.5 py-2 text-xs"
                   >
@@ -502,7 +520,7 @@ export function RapidPairWorkflow({
                       const code = e.target.value;
                       setHsnCode(code);
                       if (!taxRateManual && code.trim().length >= 2) {
-                        setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), true)));
+                        setTaxRate(String(suggestApparelGstRateFromTagPrice(code, Number(retailPrice || 0), isTaxInclusive)));
                       }
                     }}
                     className="w-20 rounded-xl border border-[var(--line)] px-2.5 py-2 font-mono text-xs"
@@ -533,7 +551,7 @@ export function RapidPairWorkflow({
                 costPrice: Number(costPrice),
                 sellingPrice: Number(retailPrice),
                 taxRate: Number(taxRate || 0),
-                isTaxInclusive: true,
+                isTaxInclusive,
                 targetMarginPct: 20,
               });
               const isLoss = p.profitAfterGst < 0;
