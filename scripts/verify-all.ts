@@ -662,6 +662,24 @@ async function main() {
   assert.equal(shouldAdvanceWhatsAppStatus("delivered", "sent"), false, "delivered must never regress to sent");
   console.log("✓ Meta WhatsApp phone normalizer, HMAC-SHA256 webhook & status guard tests passed");
 
+  // 18. Supabase Migration RLS Coverage Regression Check (100% of public tables)
+  const migDir = path.join(process.cwd(), "supabase/migrations");
+  const allTables = new Set<string>();
+  const rlsTables = new Set<string>();
+  for (const fname of fs.readdirSync(migDir).sort()) {
+    if (!fname.endsWith(".sql")) continue;
+    const sql = fs.readFileSync(path.join(migDir, fname), "utf8");
+    for (const m of sql.matchAll(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:public\.)?([a-z0-9_]+)/gi)) {
+      allTables.add(m[1].toLowerCase());
+    }
+    for (const m of sql.matchAll(/ALTER TABLE\s+(?:ONLY\s+)?(?:public\.)?([a-z0-9_]+)\s+ENABLE ROW LEVEL SECURITY/gi)) {
+      rlsTables.add(m[1].toLowerCase());
+    }
+  }
+  const missingRls = [...allTables].filter((t) => !rlsTables.has(t)).sort();
+  assert.deepEqual(missingRls, [], `Public tables missing ENABLE ROW LEVEL SECURITY: ${missingRls.join(", ")}`);
+  console.log(`✓ Supabase RLS coverage regression check passed (${rlsTables.size}/${allTables.size} tables protected)`);
+
   console.log("\nAll automated verification checks passed!");
 }
 
