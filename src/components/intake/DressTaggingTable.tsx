@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatInr } from "@/lib/billing-math";
-import { compressImage, formatBytesCompact } from "@/lib/media/compressImage";
+import { formatBytesCompact } from "@/lib/media/compressImage";
+import { optimizeImageForUpload } from "@/lib/media/optimize-image";
 import { useToast } from "@/components/layout/ToastProvider";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
 
@@ -177,13 +178,13 @@ export function DressTaggingTable() {
     }
     setBusyId(row.id);
     try {
-      const compressed = await compressImage(file);
+      const optimized = await optimizeImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", compressed.file);
+      fd.append("file", optimized.file);
       fd.append("variant_id", row.variant_id);
       await apiFetch("/api/media/upload", { method: "POST", body: fd });
       pushToast(
-        `Uploaded (${formatBytesCompact(compressed.originalBytes)} → ${formatBytesCompact(compressed.compressedBytes)})`
+        `Uploaded (${formatBytesCompact(optimized.stats.originalBytes)} → ${formatBytesCompact(optimized.stats.optimizedBytes)})`
       );
       await load();
     } catch (err) {

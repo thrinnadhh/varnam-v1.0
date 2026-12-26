@@ -38,6 +38,16 @@ import {
   verifyMetaWebhookSignature,
 } from "../src/lib/whatsapp/cloud-api";
 import { sanitizeLoginNext } from "../src/lib/auth/safe-redirect";
+import {
+  computeOptimizedDimensions,
+  computeSavedPercent,
+  extensionForMime,
+  replaceFileExtension,
+  shouldFallbackToJpeg,
+  shouldKeepOriginal,
+  shouldSkipReencoding,
+} from "../src/lib/media/optimize-image";
+import { validateImageMagicBytes } from "../src/lib/media/constants";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
@@ -779,6 +789,55 @@ async function main() {
   assert.ok(mig038.includes("> 2500 THEN"), "038 must branch on statutory ₹2,500 threshold");
   assert.ok(/SECURITY DEFINER/i.test(mig038), "038 create_checkout_invoice must stay SECURITY DEFINER");
   console.log("✓ Postgres 038 ₹2,500 discounted GST slab re-evaluation check passed");
+
+  // 23. Client WebP Optimizer Pure Helpers & Server Magic-Byte Validation
+  // Landscape 2400x1800 -> 1600x1200
+  const land = computeOptimizedDimensions(2400, 1800, 1600);
+  assert.deepEqual(land, { width: 1600, height: 1200, resized: true });
+  // Portrait 1800x2400 -> 1200x1600
+  const port = computeOptimizedDimensions(1800, 2400, 1600);
+  assert.deepEqual(port, { width: 1200, height: 1600, resized: true });
+  // Small image never upscaled
+  const small = computeOptimizedDimensions(800, 600, 1600);
+  assert.deepEqual(small, { width: 800, height: 600, resized: false });
+
+  // iOS Safari silent PNG fallback detection + extension mapping
+  assert.equal(shouldFallbackToJpeg("image/webp", "image/png"), true, "Safari PNG fallback must trigger JPEG");
+  assert.equal(shouldFallbackToJpeg("image/webp", "image/webp"), false, "Native WebP must not trigger fallback");
+  assert.equal(extensionForMime("image/webp"), ".webp");
+  assert.equal(extensionForMime("image/jpeg"), ".jpg");
+  assert.equal(replaceFileExtension("saree.HEIC", "image/webp"), "saree.webp");
+  assert.equal(replaceFileExtension("saree.png", "image/jpeg"), "saree.jpg");
+
+  // Smart skip already-small WebP (<= 250 KB, <= 1600px)
+  assert.equal(
+    shouldSkipReencoding({ mimeType: "image/webp", byteLength: 180 * 1024, width: 1200, height: 1600 }),
+    true
+  );
+  assert.equal(
+    shouldSkipReencoding({ mimeType: "image/webp", byteLength: 400 * 1024, width: 1200, height: 1600 }),
+    false
+  );
+  assert.equal(
+    shouldSkipReencoding({ mimeType: "image/webp", byteLength: 120 * 1024, width: 2400, height: 1800 }),
+    false
+  );
+  assert.equal(
+    shouldKeepOriginal({ originalMime: "image/jpeg", originalBytes: 200_000, encodedBytes: 240_000, withinDimensionBounds: true }),
+    true
+  );
+  assert.equal(computeSavedPercent(2_000_000, 200_000), 90);
+
+  // Server magic-byte checks: real RIFF....WEBP accepted; spoofed HTML/SVG/PNG-as-WEBP rejected
+  const realWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+  assert.equal(validateImageMagicBytes(realWebp, "image/webp"), true, "Valid RIFF....WEBP must pass");
+  const fakeSvg = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+  assert.equal(validateImageMagicBytes(fakeSvg, "image/webp"), false, "SVG spoofed as WebP must fail");
+  const fakeHtml = new TextEncoder().encode("<!doctype html><html><script>alert(1)</script></html>");
+  assert.equal(validateImageMagicBytes(fakeHtml, "image/webp"), false, "HTML spoofed as WebP must fail");
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  assert.equal(validateImageMagicBytes(pngHeader, "image/webp"), false, "PNG bytes spoofed as WebP must fail");
+  console.log("✓ Client WebP optimizer helpers & server magic-byte validation tests passed");
 
   console.log("\nAll automated verification checks passed!");
 }

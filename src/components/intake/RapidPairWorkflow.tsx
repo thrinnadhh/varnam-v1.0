@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useStaffSession } from "@/hooks/useStaffSession";
 import { hasPermission } from "@/lib/rbac/permissions";
 import { Camera, QrCode, Plus, Trash2, CheckCircle2, Loader2, Copy, X } from "lucide-react";
-import { compressImageFile } from "@/lib/image-compress";
+import { optimizeImageForUpload } from "@/lib/media/optimize-image";
 import {
   APPAREL_HSN_PRESETS,
   computeProfitAfterGst,
@@ -221,9 +221,9 @@ export function RapidPairWorkflow({
     try {
       const uploaded: string[] = [];
       for (const file of toUpload) {
-        const compressed = await compressImageFile(file, { maxWidth: 1400, quality: 0.8 });
+        const optimized = await optimizeImageForUpload(file);
         const fd = new FormData();
-        fd.append("file", compressed.blob, "dress.webp");
+        fd.append("file", optimized.file);
         const res = await fetch("/api/media/upload", { method: "POST", body: fd });
         const data = (await res.json()) as { url?: string; error?: string | { message?: string } };
         if (!res.ok || !data?.url) {

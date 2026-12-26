@@ -18,6 +18,7 @@ import { useStaffSession } from "@/hooks/useStaffSession";
 import { RouteGuard } from "@/components/rbac/RouteGuard";
 import { WhatsAppSettingsCard } from "@/components/admin/WhatsAppSettingsCard";
 import { QrPrivacySettingsCard } from "@/components/admin/QrPrivacySettingsCard";
+import { optimizeImageForUpload } from "@/lib/media/optimize-image";
 import { useShopTheme } from "@/components/theme/ThemeProvider";
 import { ThemeSettingsPanel } from "@/components/theme/ThemeSettingsPanel";
 import { DEFAULT_ALERT_PREFS, type ShopAlertPrefs } from "@/lib/theme/presets";
@@ -291,8 +292,9 @@ function AdminSettingsInner() {
     setError(null);
     setMsg(null);
     try {
+      const optimized = await optimizeImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", optimized.file);
       const res = await fetch("/api/media/upload", {
         method: "POST",
         body: fd,

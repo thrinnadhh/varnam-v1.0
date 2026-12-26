@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Upload, QrCode, CheckCircle2, Loader2 } from "lucide-react";
-import { compressImage, formatBytesCompact } from "@/lib/media/compressImage";
+import { formatBytesCompact } from "@/lib/media/compressImage";
+import { optimizeImageForUpload } from "@/lib/media/optimize-image";
 import { QrScannerModal } from "@/components/floor/QrScannerModal";
 import type { DressGroupWithCounts } from "@/types/database";
 
@@ -47,9 +48,9 @@ export function BulkPhotoQueue({
     const next: StagedPhoto[] = [];
 
     for (const f of files) {
-      let compressed;
+      let optimized;
       try {
-        compressed = await compressImage(f);
+        optimized = await optimizeImageForUpload(f);
       } catch (err) {
         next.push({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -66,9 +67,9 @@ export function BulkPhotoQueue({
       }
 
       const fd = new FormData();
-      fd.append("file", compressed.file);
-      const compressionNote = `${formatBytesCompact(compressed.originalBytes)} → ${formatBytesCompact(compressed.compressedBytes)} ${compressed.mimeType === "image/webp" ? "WebP" : "JPEG"}`;
-      const previewUrl = URL.createObjectURL(compressed.blob);
+      fd.append("file", optimized.file);
+      const compressionNote = `${formatBytesCompact(optimized.stats.originalBytes)} → ${formatBytesCompact(optimized.stats.optimizedBytes)} ${optimized.stats.mimeType === "image/webp" ? "WebP" : "JPEG"}`;
+      const previewUrl = URL.createObjectURL(optimized.blob);
       let uploadedUrl: string | null = null;
       let uploadError: string | undefined;
       try {
