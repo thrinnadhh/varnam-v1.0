@@ -37,6 +37,7 @@ import {
   shouldAdvanceWhatsAppStatus,
   verifyMetaWebhookSignature,
 } from "../src/lib/whatsapp/cloud-api";
+import { sanitizeLoginNext } from "../src/lib/auth/safe-redirect";
 import { buildWhatsAppBillUrl, normalizeIndianPhone } from "../src/lib/whatsapp";
 import { buildUpiPaymentUri } from "../src/lib/upi";
 import { computeCashInHand } from "../src/lib/billing/drawer-math";
@@ -679,6 +680,40 @@ async function main() {
   const missingRls = [...allTables].filter((t) => !rlsTables.has(t)).sort();
   assert.deepEqual(missingRls, [], `Public tables missing ENABLE ROW LEVEL SECURITY: ${missingRls.join(", ")}`);
   console.log(`✓ Supabase RLS coverage regression check passed (${rlsTables.size}/${allTables.size} tables protected)`);
+
+  // 19. Login Open-Redirect Sanitizer & shop_txn_sequences Caller Regression Check
+  assert.equal(sanitizeLoginNext("/admin"), "/admin");
+  assert.equal(sanitizeLoginNext("/billing?tab=due"), "/billing?tab=due");
+  assert.equal(sanitizeLoginNext("/intake"), "/intake");
+  assert.equal(sanitizeLoginNext("https://evil.com"), null);
+  assert.equal(sanitizeLoginNext("http://evil.com/admin"), null);
+  assert.equal(sanitizeLoginNext("//evil.com"), null);
+  assert.equal(sanitizeLoginNext("/\\evil.com"), null);
+  assert.equal(sanitizeLoginNext("/\\/evil.com"), null);
+  assert.equal(sanitizeLoginNext("/admin\\evil"), null);
+  assert.equal(sanitizeLoginNext("javascript:alert(1)"), null);
+  assert.equal(sanitizeLoginNext("/admin\r\nSet-Cookie: x=1"), null);
+  assert.equal(sanitizeLoginNext(null), null);
+  assert.equal(sanitizeLoginNext(""), null);
+
+  // Confirm shop_txn_sequences has zero direct src/ callers and every DB function touching it is SECURITY DEFINER
+  const mig011 = fs.readFileSync(
+    path.join(process.cwd(), "supabase/migrations/011_cash_manager_txn_ids_customers_and_cashflow.sql"),
+    "utf8"
+  );
+  const fnMatch = mig011.match(
+    /CREATE OR REPLACE FUNCTION public\.next_shop_transaction_id[\s\S]*?AS \$\$/i
+  );
+  assert.ok(fnMatch, "next_shop_transaction_id definition must exist in 011");
+  assert.ok(/SECURITY DEFINER/i.test(fnMatch[0]), "next_shop_transaction_id must be SECURITY DEFINER");
+  assert.ok(/SET search_path\s*=\s*public,\s*pg_temp/i.test(fnMatch[0]), "next_shop_transaction_id must set search_path");
+  for (const file of walkSrcFiles(path.join(process.cwd(), "src"))) {
+    assert.ok(
+      !fs.readFileSync(file, "utf8").includes("shop_txn_sequences"),
+      `Unexpected direct shop_txn_sequences reference in ${file}`
+    );
+  }
+  console.log("✓ Login redirect sanitizer & shop_txn_sequences SECURITY DEFINER checks passed");
 
   console.log("\nAll automated verification checks passed!");
 }

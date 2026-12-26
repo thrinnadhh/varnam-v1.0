@@ -12,6 +12,7 @@ import {
   mapPasskeyErrorMessage,
   type PasskeySupportInfo,
 } from "@/lib/auth/passkey-support";
+import { sanitizeLoginNext } from "@/lib/auth/safe-redirect";
 import type { StaffRole } from "@/types/database";
 
 function LoginFormInner() {
@@ -30,8 +31,7 @@ function LoginFormInner() {
   const conditionalAbortRef = useRef<AbortController | null>(null);
 
   const rawNext = searchParams.get("next");
-  const safeNext =
-    rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
+  const safeNext = sanitizeLoginNext(rawNext);
   const reason = searchParams.get("reason");
 
   const completeLogin = useCallback(
